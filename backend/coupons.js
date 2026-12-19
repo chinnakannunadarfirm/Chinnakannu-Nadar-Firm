@@ -41,7 +41,17 @@ function isMissingTableError(err) {
   return /coupons/i.test(msg) && (/does not exist|schema cache|could not find the table/i.test(msg));
 }
 
+const COUPONS_TTL_MS = 2 * 60 * 1000;
+let couponsCache = { items: null, expiresAt: 0 };
+
+function invalidateCouponsCache() {
+  couponsCache = { items: null, expiresAt: 0 };
+}
+
 async function loadActiveCoupons() {
+  if (couponsCache.items && Date.now() < couponsCache.expiresAt) {
+    return couponsCache.items;
+  }
   try {
     const { data, error } = await supabase
       .from("coupons")
@@ -49,13 +59,18 @@ async function loadActiveCoupons() {
       .eq("active", true)
       .order("created_at", { ascending: false });
     if (error) {
-      if (isMissingTableError(error)) return [];
+      if (isMissingTableError(error)) {
+        couponsCache = { items: [], expiresAt: Date.now() + COUPONS_TTL_MS };
+        return [];
+      }
       throw error;
     }
-    return (data || []).map(serializeCoupon);
+    const items = (data || []).map(serializeCoupon);
+    couponsCache = { items, expiresAt: Date.now() + COUPONS_TTL_MS };
+    return items;
   } catch (err) {
     console.warn("loadActiveCoupons warning:", err.message);
-    return [];
+    return couponsCache.items || [];
   }
 }
 
@@ -63,6 +78,7 @@ async function loadActiveCoupons() {
 router.get("/", async (_req, res) => {
   try {
     const coupons = await loadActiveCoupons();
+    res.setHeader("Cache-Control", "public, max-age=0, s-maxage=120, stale-while-revalidate=600");
     return res.json({ coupons });
   } catch (err) {
     console.error("GET /api/coupons error:", err.message);
@@ -124,6 +140,7 @@ router.post("/", requireAdmin, async (req, res) => {
       }
       throw error;
     }
+    invalidateCouponsCache();
     return res.status(201).json({ coupon: serializeCoupon(data) });
   } catch (err) {
     console.error("POST /api/coupons error:", err.message);
@@ -166,6 +183,7 @@ router.put("/:code", requireAdmin, async (req, res) => {
 
     if (error) throw error;
     if (!data) return res.status(404).json({ error: "Coupon not found" });
+    invalidateCouponsCache();
     return res.json({ coupon: serializeCoupon(data) });
   } catch (err) {
     console.error("PUT /api/coupons/:code error:", err.message);
@@ -188,6 +206,7 @@ router.delete("/:code", requireAdmin, async (req, res) => {
 
     if (error) throw error;
     if (!data) return res.status(404).json({ error: "Coupon not found" });
+    invalidateCouponsCache();
     return res.json({ deleted: true, code: data.code });
   } catch (err) {
     console.error("DELETE /api/coupons/:code error:", err.message);

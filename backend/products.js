@@ -7,7 +7,7 @@ const rateLimit = require("express-rate-limit");
 const { z } = require("zod");
 const { supabase } = require("./db");
 const { requireAdmin } = require("./auth");
-const { invalidateProductCache } = require("./ssr");
+const { invalidateProductCache, getLiveProducts } = require("./ssr");
 
 const router = express.Router();
 
@@ -191,29 +191,29 @@ function isMissingCodColumn(err) {
   return msg.includes("cod_enabled") || msg.includes("variants") || msg.includes("variantlabel") || msg.includes("singledimension");
 }
 
-// Public: list products (strict query allowlists prevent injection/WAF abuse)
+// Public: list products (served from fast in-memory SWR cache + Edge CDN)
 router.get("/", async (req, res) => {
   try {
-    let query = supabase.from("products").select("*").gt("price", 0).order("created_at", { ascending: false }).limit(1000);
-
-    if (req.query.category) {
-      const cat = String(req.query.category).trim();
-      if (!/^[a-z0-9-]{1,60}$/i.test(cat)) {
-        return res.status(400).json({ error: "Invalid category filter" });
-      }
-      query = query.eq("category", cat);
+    const cat = req.query.category ? String(req.query.category).trim() : "";
+    const brand = req.query.brand ? String(req.query.brand).trim() : "";
+    if (cat && !/^[a-z0-9-]{1,60}$/i.test(cat)) {
+      return res.status(400).json({ error: "Invalid category filter" });
     }
-    if (req.query.brand) {
-      const brand = String(req.query.brand).trim();
-      if (!/^[a-z0-9 &.-]{1,80}$/i.test(brand)) {
-        return res.status(400).json({ error: "Invalid brand filter" });
-      }
-      query = query.eq("brand", brand);
+    if (brand && !/^[a-z0-9 &.-]{1,80}$/i.test(brand)) {
+      return res.status(400).json({ error: "Invalid brand filter" });
     }
 
-    const { data, error } = await query;
-    if (error) throw error;
-    return res.json({ products: (data || []).map(normalizeProductRow).filter((p) => Number(p.price) > 0) });
+    const hasAuthCookie = Boolean(req.cookies && req.cookies.pcnf_token);
+    if (req.query.fresh === "1") invalidateProductCache();
+    let list = await getLiveProducts();
+    if (cat) list = list.filter((p) => p.category === cat);
+    if (brand) list = list.filter((p) => p.brand === brand);
+
+    res.setHeader(
+      "Cache-Control",
+      hasAuthCookie ? "private, no-store" : "public, max-age=0, s-maxage=120, stale-while-revalidate=600"
+    );
+    return res.json({ products: list });
   } catch (err) {
     console.error("GET /api/products error:", err.message);
     return res.status(500).json({ error: "Failed to load products" });

@@ -6,7 +6,10 @@ const { supabase } = require("./db");
 
 const ROOT = path.join(__dirname, "..");
 const COOKIE_NAME = "pcnf_token";
-const CACHE_TTL_MS = 30 * 1000;
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const SESSION_CACHE_TTL_MS = 15 * 1000;
+const DB_COLD_TIMEOUT_MS = 2500;
+const CATALOG_PAGES = new Set(["index.html", "collections.html", "sleep-finder.html", "checkout.html", "profile.html"]);
 
 const CATEGORIES = [
   {
@@ -467,10 +470,13 @@ function resolveCategorySearch(query) {
 
 let fallbackProductsCache = null;
 let productsCache = { items: null, expiresAt: 0 };
+let productsInFlight = null;
+const sessionCache = new Map();
 const templateCache = new Map();
 
 function invalidateProductCache() {
   productsCache = { items: null, expiresAt: 0 };
+  productsInFlight = null;
 }
 
 function getFallbackProducts() {
@@ -485,50 +491,107 @@ function getFallbackProducts() {
   return fallbackProductsCache;
 }
 
+function refreshLiveProducts() {
+  if (productsInFlight) return productsInFlight;
+  productsInFlight = (async () => {
+    try {
+      const { data, error } = await supabase
+        .from("products")
+        .select("id, name, brand, category, price, image, badge, featured, sizes, summary, specs, firmness, type, stock, cod_enabled, variants, variantLabel, singleDimension")
+        .gt("price", 0)
+        .order("featured", { ascending: true, nullsFirst: false })
+        .order("created_at", { ascending: false });
+      if (!error && Array.isArray(data) && data.length) {
+        const normalized = data
+          .map((row) => {
+            const specs = row.specs && typeof row.specs === "object" ? { ...row.specs } : {};
+            const codEnabled = typeof row.cod_enabled === "boolean" ? row.cod_enabled : Boolean(specs.cod_enabled);
+            const rawVars = Array.isArray(row.variants) ? row.variants : (Array.isArray(specs._variants) ? specs._variants : null);
+            const pricedVars = rawVars ? rawVars.filter((v) => Number(v && v.price) > 0) : null;
+            const variantLabel = row.variantLabel || specs._variantLabel;
+            const singleDimension = typeof row.singleDimension === "boolean" ? row.singleDimension : (typeof specs._singleDimension === "boolean" ? specs._singleDimension : undefined);
+            delete specs._variants;
+            delete specs._variantLabel;
+            delete specs._singleDimension;
+            delete specs.cod_enabled;
+            const out = { ...row, specs, cod_enabled: codEnabled };
+            if (pricedVars && pricedVars.length > 1) {
+              out.variants = pricedVars;
+              out.price = Math.min(...pricedVars.map((v) => Number(v.price)));
+              if (variantLabel) out.variantLabel = variantLabel;
+            } else {
+              delete out.variants;
+              delete out.variantLabel;
+              if (pricedVars && pricedVars.length === 1) out.price = Number(pricedVars[0].price);
+            }
+            if (typeof singleDimension === "boolean") out.singleDimension = singleDimension;
+            return out;
+          })
+          .filter((p) => Number(p.price) > 0);
+        productsCache = { items: normalized, expiresAt: Date.now() + CACHE_TTL_MS };
+        return normalized;
+      }
+      // Fallback query if optional columns are not yet migrated
+      if (error) {
+        const fb = await supabase
+          .from("products")
+          .select("*")
+          .gt("price", 0)
+          .order("featured", { ascending: true, nullsFirst: false })
+          .order("created_at", { ascending: false });
+        if (!fb.error && Array.isArray(fb.data) && fb.data.length) {
+          const normalized = fb.data
+            .map((row) => {
+              const specs = row.specs && typeof row.specs === "object" ? { ...row.specs } : {};
+              const codEnabled = typeof row.cod_enabled === "boolean" ? row.cod_enabled : Boolean(specs.cod_enabled);
+              const rawVars = Array.isArray(row.variants) ? row.variants : (Array.isArray(specs._variants) ? specs._variants : null);
+              const pricedVars = rawVars ? rawVars.filter((v) => Number(v && v.price) > 0) : null;
+              const variantLabel = row.variantLabel || specs._variantLabel;
+              const singleDimension = typeof row.singleDimension === "boolean" ? row.singleDimension : (typeof specs._singleDimension === "boolean" ? specs._singleDimension : undefined);
+              delete specs._variants;
+              delete specs._variantLabel;
+              delete specs._singleDimension;
+              delete specs.cod_enabled;
+              const { created_at: _c, updated_at: _u, ...rest } = row;
+              const out = { ...rest, specs, cod_enabled: codEnabled };
+              if (pricedVars && pricedVars.length > 1) {
+                out.variants = pricedVars;
+                out.price = Math.min(...pricedVars.map((v) => Number(v.price)));
+                if (variantLabel) out.variantLabel = variantLabel;
+              } else {
+                delete out.variants;
+                delete out.variantLabel;
+                if (pricedVars && pricedVars.length === 1) out.price = Number(pricedVars[0].price);
+              }
+              if (typeof singleDimension === "boolean") out.singleDimension = singleDimension;
+              return out;
+            })
+            .filter((p) => Number(p.price) > 0);
+          productsCache = { items: normalized, expiresAt: Date.now() + CACHE_TTL_MS };
+          return normalized;
+        }
+      }
+    } catch (_) {}
+    return productsCache.items || getFallbackProducts();
+  })().finally(() => {
+    productsInFlight = null;
+  });
+  return productsInFlight;
+}
+
 async function getLiveProducts() {
   const now = Date.now();
-  if (productsCache.items && now < productsCache.expiresAt) {
+  if (productsCache.items) {
+    if (now >= productsCache.expiresAt) {
+      // Stale-while-revalidate: serve immediately in 0ms and refresh in background
+      refreshLiveProducts().catch(() => {});
+    }
     return productsCache.items;
   }
-  try {
-    const { data, error } = await supabase
-      .from("products")
-      .select("*")
-      .gt("price", 0)
-      .order("featured", { ascending: true, nullsFirst: false })
-      .order("created_at", { ascending: false });
-    if (!error && Array.isArray(data) && data.length) {
-      const normalized = data
-        .map((row) => {
-          const specs = row.specs && typeof row.specs === "object" ? { ...row.specs } : {};
-          const codEnabled = typeof row.cod_enabled === "boolean" ? row.cod_enabled : Boolean(specs.cod_enabled);
-          const rawVars = Array.isArray(row.variants) ? row.variants : (Array.isArray(specs._variants) ? specs._variants : null);
-          const pricedVars = rawVars ? rawVars.filter((v) => Number(v && v.price) > 0) : null;
-          const variantLabel = row.variantLabel || specs._variantLabel;
-          const singleDimension = typeof row.singleDimension === "boolean" ? row.singleDimension : (typeof specs._singleDimension === "boolean" ? specs._singleDimension : undefined);
-          delete specs._variants;
-          delete specs._variantLabel;
-          delete specs._singleDimension;
-          delete specs.cod_enabled;
-          const out = { ...row, specs, cod_enabled: codEnabled };
-          if (pricedVars && pricedVars.length > 1) {
-            out.variants = pricedVars;
-            out.price = Math.min(...pricedVars.map((v) => Number(v.price)));
-            if (variantLabel) out.variantLabel = variantLabel;
-          } else {
-            delete out.variants;
-            delete out.variantLabel;
-            if (pricedVars && pricedVars.length === 1) out.price = Number(pricedVars[0].price);
-          }
-          if (typeof singleDimension === "boolean") out.singleDimension = singleDimension;
-          return out;
-        })
-        .filter((p) => Number(p.price) > 0);
-      productsCache = { items: normalized, expiresAt: now + CACHE_TTL_MS };
-      return normalized;
-    }
-  } catch (_) {}
-  return getFallbackProducts();
+  // Cold start: wait up to DB_COLD_TIMEOUT_MS, otherwise serve static catalogue immediately
+  const timeout = new Promise((resolve) => setTimeout(() => resolve(null), DB_COLD_TIMEOUT_MS));
+  const result = await Promise.race([refreshLiveProducts(), timeout]);
+  return Array.isArray(result) && result.length ? result : getFallbackProducts();
 }
 
 function readTemplate(fileName) {
@@ -612,7 +675,7 @@ function buildItemListJsonLd(products, siteBase = "https://p-chinnakannu-nadar-f
     "@context": "https://schema.org",
     "@type": "ItemList",
     numberOfItems: products.length,
-    itemListElement: products.slice(0, 70).map((p, idx) => {
+    itemListElement: products.slice(0, 24).map((p, idx) => {
       const img = p.image && /^https?:\/\//i.test(p.image) ? p.image : `${base}/${String(p.image || "").replace(/^\/+/, "")}`;
       return {
         "@type": "ListItem",
@@ -659,6 +722,10 @@ async function resolveSessionUser(req) {
   const token = req.cookies && req.cookies[COOKIE_NAME];
   const secret = process.env.JWT_SECRET;
   if (!token || !secret) return null;
+  const cached = sessionCache.get(token);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.user;
+  }
   try {
     const decoded = jwt.verify(token, secret);
     const { data: user } = await supabase
@@ -668,9 +735,12 @@ async function resolveSessionUser(req) {
       .maybeSingle();
     if (!user) return null;
     if (typeof decoded.tv === "number" && Number(user.token_version || 0) !== decoded.tv) {
+      sessionCache.delete(token);
       return null;
     }
     const { token_version: _tv, ...safeUser } = user;
+    if (sessionCache.size > 500) sessionCache.clear();
+    sessionCache.set(token, { user: safeUser, expiresAt: Date.now() + SESSION_CACHE_TTL_MS });
     return safeUser;
   } catch (_) {
     return null;
@@ -859,8 +929,9 @@ async function renderPage(req, res, fileName) {
   try {
     let html = readTemplate(fileName);
     const years = Math.max(79, new Date().getFullYear() - 1947);
+    const needsCatalog = CATALOG_PAGES.has(fileName);
     const [products, sessionUser] = await Promise.all([
-      getLiveProducts(),
+      needsCatalog ? getLiveProducts() : Promise.resolve([]),
       resolveSessionUser(req)
     ]);
     const siteBase = resolveSiteBase(req);
@@ -882,7 +953,7 @@ async function renderPage(req, res, fileName) {
     const ssrState = {
       ssr: true,
       renderedAt: new Date().toISOString(),
-      products,
+      products: needsCatalog ? products : null,
       user: sessionUser,
       orders: null,
       trackedOrder: null
@@ -962,7 +1033,7 @@ async function renderPage(req, res, fileName) {
       );
 
       const gridHtml = filtered.length
-        ? filtered.slice(0, 36).map((p, k) => renderProductCard(p, k)).join("")
+        ? filtered.slice(0, 18).map((p, k) => renderProductCard(p, k)).join("")
         : '<div class="center" style="grid-column:1/-1;padding:64px 0"><p class="h3">No pieces match that filter.</p><p class="muted mt-2">Try clearing your search or choosing another category.</p></div>';
 
       html = html.replace(
@@ -1038,16 +1109,23 @@ async function renderPage(req, res, fileName) {
     html = html.replace(/(<body[^>]*>)/i, `$1\n${renderSsrHeader(fileName, isLightHeader)}`);
     html = html.replace(/<\/main>/i, `</main>\n${renderSsrFooter(new Date().getFullYear())}`);
 
-    // Inject XSS-safe SSR hydration payload right before </head>
-    const stateScript = `\n  <script>window.__SSR_STATE__=${safeJson(ssrState)};</script>`;
-    html = html.replace("</head>", `${extraHead}${stateScript}\n</head>`);
+    // Inject SEO JSON-LD in <head>, and place hydration state right before </body> so it never blocks first paint
+    if (extraHead) {
+      html = html.replace("</head>", `${extraHead}\n</head>`);
+    }
+    const stateScript = `<script>window.__SSR_STATE__=${safeJson(ssrState)};</script>\n`;
+    if (/<script\s+src="assets\/js\/data\.js/i.test(html)) {
+      html = html.replace(/(<script\s+src="assets\/js\/data\.js)/i, `${stateScript}  $1`);
+    } else {
+      html = html.replace("</body>", `  ${stateScript}</body>`);
+    }
 
     const isPrivate = fileName === "profile.html" || fileName === "checkout.html" || Boolean(sessionUser);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("X-Rendered-By", "PCNF-SSR");
     res.setHeader(
       "Cache-Control",
-      isPrivate ? "private, no-store" : "public, max-age=0, s-maxage=30, stale-while-revalidate=300"
+      isPrivate ? "private, no-store" : "public, max-age=0, s-maxage=300, stale-while-revalidate=3600"
     );
     return res.status(200).send(html);
   } catch (err) {
@@ -1126,4 +1204,4 @@ function warmCache() {
   getLiveProducts().catch(() => {});
 }
 
-module.exports = { ssrMiddleware, invalidateProductCache, warmCache };
+module.exports = { ssrMiddleware, invalidateProductCache, warmCache, getLiveProducts };

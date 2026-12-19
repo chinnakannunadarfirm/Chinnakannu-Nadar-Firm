@@ -71,8 +71,9 @@ app.use((req, res, next) => {
   return next();
 });
 
-// Fast native Brotli / Gzip compression for HTML, CSS, JS, JSON, SVG
+// Fast native Brotli / Gzip compression for local Express (Vercel Edge compresses natively in Rust)
 app.use((req, res, next) => {
+  if (process.env.VERCEL) return next();
   const accept = String(req.headers["accept-encoding"] || "");
   const useBr = accept.includes("br");
   const useGzip = !useBr && accept.includes("gzip");

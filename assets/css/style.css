@@ -2694,6 +2694,9 @@ body[data-page="checkout"] .float-actions { display: none; }
   text-align: center;
 }
 
+/* Paint/layout containment for faster initial paint on long pages */
+.brands, .cta-band, .site-footer { content-visibility: auto; contain-intrinsic-size: auto 520px; }
+
 /* Layout shift prevention (CLS) */
 .t-viewport { min-height: 280px; }
 .products { min-height: 460px; }

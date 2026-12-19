@@ -1004,6 +1004,7 @@
   }
 
   function pageTransitions() {
+    if (navigator.connection && (navigator.connection.saveData || /(?:^|2g)$/.test(navigator.connection.effectiveType || ""))) return;
     const prefetched = new Set();
     const prefetch = a => {
       if (!a) return;
@@ -1615,7 +1616,10 @@
       try { setActiveCoupons(JSON.parse(e.newValue || "[]")); } catch (_) {}
     }
   });
-  if (/^https?:$/i.test(location.protocol)) {
+  let couponsFetched = false;
+  function ensureCouponsLoaded() {
+    if (couponsFetched || !/^https?:$/i.test(location.protocol)) return;
+    couponsFetched = true;
     fetch("/api/coupons", { credentials: "same-origin" })
       .then(r => (r.ok && (r.headers.get("content-type") || "").includes("application/json") ? r.json() : null))
       .then(d => {
@@ -1624,6 +1628,9 @@
         }
       })
       .catch(() => {});
+  }
+  if (page === "checkout") {
+    ensureCouponsLoaded();
   }
   let activeCouponCode = "";
 
