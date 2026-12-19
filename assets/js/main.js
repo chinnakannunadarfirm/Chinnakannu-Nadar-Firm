@@ -1335,7 +1335,66 @@
      Cart, Wishlist and Checkout
      ------------------------------------------------------------------ */
   const getStock = p => (p && typeof p.stock === "number" ? p.stock : 10);
+  const getGstInfo = p => {
+    const included = !(p && p.gst_included === false);
+    const rawRate = p && p.gst_rate != null ? Number(p.gst_rate) : 18;
+    const rate = Number.isFinite(rawRate) ? Math.max(0, Math.min(50, rawRate)) : 18;
+    return { included, rate };
+  };
+  const formatGstLabel = rates => {
+    const uniq = Array.from(new Set(rates.map(r => Number(r)))).filter(r => Number.isFinite(r) && r >= 0);
+    if (uniq.length === 1) {
+      const r = uniq[0];
+      if (r === 0) return "GST (0%)";
+      const half = Number((r / 2).toFixed(2));
+      return `GST ${r}% (CGST ${half}% + SGST ${half}%)`;
+    }
+    return "GST (CGST + SGST)";
+  };
   const calcGst = total => Math.round(Number(total || 0) - Number(total || 0) / 1.18);
+  const calcCartTaxBreakdown = (cartItems, discount = 0) => {
+    let rawSum = 0;
+    const lines = (cartItems || []).map(it => {
+      const p = PRODUCTS.find(x => x.id === it.id) || it;
+      const unit = it.price != null && !PRODUCTS.some(x => x.id === it.id) ? Number(it.price) : getUnitPrice(p, it.size);
+      const qty = Math.max(1, Number(it.qty) || 1);
+      const line = Math.max(0, unit * qty);
+      rawSum += line;
+      const gstInfo = getGstInfo(p);
+      return { line, included: gstInfo.included, rate: gstInfo.rate };
+    });
+    const disc = Math.min(Math.max(0, Number(discount) || 0), rawSum);
+    const discRatio = rawSum > 0 ? Math.max(0, (rawSum - disc) / rawSum) : 1;
+    let baseTotal = 0;
+    let gstTotal = 0;
+    let hasExtraGst = false;
+    const rates = [];
+    lines.forEach(l => {
+      if (l.line <= 0) return;
+      const net = l.line * discRatio;
+      rates.push(l.rate);
+      if (!l.included) {
+        hasExtraGst = true;
+        const b = Math.round(net);
+        const g = Math.round((net * l.rate) / 100);
+        baseTotal += b;
+        gstTotal += g;
+      } else {
+        const pTot = Math.round(net);
+        const g = l.rate > 0 ? Math.round(pTot - pTot / (1 + l.rate / 100)) : 0;
+        baseTotal += Math.max(0, pTot - g);
+        gstTotal += g;
+      }
+    });
+    return {
+      rawSum,
+      baseTotal,
+      gstTotal,
+      payableTotal: baseTotal + gstTotal,
+      hasExtraGst,
+      gstLabel: formatGstLabel(rates.length ? rates : [18])
+    };
+  };
   const luhnValid = num => {
     const d = String(num || "").replace(/\D/g, "");
     if (d.length < 13 || d.length > 19) return false;
@@ -2687,7 +2746,12 @@
       priceEl.innerHTML = `${fmtProductPrice(activePrice)} <span class="stock-tag ${stock === 0 ? "is-out" : stock <= 3 ? "is-low" : "is-in"}" style="margin-left:10px;vertical-align:middle">${stockNote}</span>`;
       if (qvTax) {
         qvTax.hidden = !priced;
-        if (priced) qvTax.textContent = "Inclusive of all taxes";
+        if (priced) {
+          const gstInfo = getGstInfo(p);
+          qvTax.textContent = gstInfo.included
+            ? "Inclusive of all taxes"
+            : `+ ${gstInfo.rate}% GST extra (added at checkout)`;
+        }
       }
       summaryEl.textContent = activeSummary;
       specsEl.innerHTML = Object.entries(activeSpecs)
@@ -3529,8 +3593,8 @@
               ${itemsHtml}
               <p class="rp-dash" aria-hidden="true">${dashes}</p>
               ${discount > 0 ? `<p class="rp-row rp-muted"><span>Coupon (${esc(coupon)})</span><span class="rp-num">-&#8377;${money(discount)}</span></p>` : ""}
-              <p class="rp-row rp-muted"><span>Base Price (excl. GST)</span><span class="rp-num">&#8377;${money(Math.max(0, total - calcGst(total)))}</span></p>
-              <p class="rp-row rp-muted"><span>GST 18%</span><span class="rp-num">&#8377;${money(calcGst(total))}</span></p>
+              <p class="rp-row rp-muted"><span>Base Price (excl. GST)</span><span class="rp-num">&#8377;${money(Math.max(0, total - (opts.gst != null ? Number(opts.gst) : calcGst(total))))}</span></p>
+              <p class="rp-row rp-muted"><span>GST</span><span class="rp-num">&#8377;${money(opts.gst != null ? Number(opts.gst) : calcGst(total))}</span></p>
               <p class="rp-row rp-muted"><span>Delivery &amp; Setup</span><span>Charged at delivery</span></p>
               <p class="rp-row rp-muted"><span>Payment</span><span class="rp-row-name" style="max-width:130px;text-align:right">${esc(payment)}</span></p>
               <p class="rp-total"><span>Total</span><span class="rp-num">&#8377;${money(total)}</span></p>
@@ -3934,7 +3998,13 @@
       }).join("");
       const recGst = orderObj.gst != null ? Number(orderObj.gst) : calcGst(total);
       const recBase = Math.max(0, total - recGst);
+      const recRates = (orderObj.items || []).map(it => {
+        const p = PRODUCTS.find(x => x.id === it.id);
+        return it.gst_rate != null ? Number(it.gst_rate) : getGstInfo(p).rate;
+      });
       $("[data-rec-sub]", receiptEl).textContent = fmtPrice(recBase);
+      const recGstLabelEl = $("[data-rec-gst-label]", receiptEl);
+      if (recGstLabelEl) recGstLabelEl.textContent = formatGstLabel(recRates.length ? recRates : [18]);
       const recGstEl = $("[data-rec-gst]", receiptEl);
       if (recGstEl) recGstEl.textContent = fmtPrice(recGst);
       const recDiscRow = $("[data-rec-disc-row]", receiptEl);
@@ -3976,6 +4046,7 @@
           items: printerItems,
           subtotal,
           discount,
+          gst: recGst,
           coupon: orderObj.coupon || "",
           total,
           payment: paymentDetail,
@@ -4130,6 +4201,7 @@
         const p = PRODUCTS.find(x => x.id === it.id) || { name: it.id, brand: "", price: 0, image: "" };
         const unit = getUnitPrice(p, it.size);
         const img = getItemImage(p, it.size);
+        const gstInfo = getGstInfo(p);
         const line = unit * it.qty;
         if (unit <= 0) hasQuote = true;
         sum += line;
@@ -4138,7 +4210,7 @@
           <img src="${img}" alt="${p.name}" decoding="async">
           <div>
             <h4>${p.name}</h4>
-            <div class="meta">${p.brand} . ${it.size}</div>
+            <div class="meta">${p.brand} . ${it.size}${gstInfo.included ? "" : ` . +${gstInfo.rate}% GST`}</div>
             <div class="co-item-controls">
               <div class="co-qty-pill">
                 <button type="button" data-cp-qty="${k}" data-d="-1" aria-label="Decrease quantity">&minus;</button>
@@ -4157,12 +4229,15 @@
 
       const res = calcCoupon(couponCode, sum);
       const disc = res.valid ? res.discount : 0;
-      const total = Math.max(0, sum - disc);
-      const gst = total > 0 ? calcGst(total) : 0;
-      const basePrice = Math.max(0, total - gst);
+      const tax = calcCartTaxBreakdown(items, disc);
+      const total = tax.payableTotal;
+      const gst = tax.gstTotal;
+      const basePrice = tax.baseTotal;
       const subLabel = total > 0 ? (hasQuote ? `${fmtPrice(basePrice)} + quote` : fmtPrice(basePrice)) : "Price on Request";
       const totLabel = total > 0 ? (hasQuote ? `${fmtPrice(total)} + quote` : fmtPrice(total)) : "Price on Request";
       $("[data-cp-sub]", root).textContent = subLabel;
+      const gstLabelEl = $("[data-cp-gst-label]", root);
+      if (gstLabelEl) gstLabelEl.textContent = tax.gstLabel;
       const gstEl = $("[data-cp-gst]", root);
       if (gstEl) gstEl.textContent = total > 0 ? fmtPrice(gst) : "On quote";
       const discRow = $("[data-cp-disc-row]", root);
@@ -4187,7 +4262,7 @@
       try {
         sessionStorage.setItem("pcn-checkout", JSON.stringify({ items, fromCart, coupon: couponCode }));
       } catch (e) {}
-      return { sum, discount: disc, total, coupon: res.valid ? res.code : "" };
+      return { sum, discount: disc, base: basePrice, gst, total, coupon: res.valid ? res.code : "" };
     };
 
     const couponBox = $("[data-cp-coupon-box]", root);
@@ -4449,7 +4524,7 @@
         subtotal: totals.sum,
         discount: totals.discount,
         coupon: totals.coupon,
-        gst: calcGst(totals.total),
+        gst: totals.gst != null ? totals.gst : calcGst(totals.total),
         total: totals.total,
         customer: {
           name: data.name,

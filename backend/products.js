@@ -142,7 +142,9 @@ const productSchema = z
     firmness: z.string().trim().max(30).nullable().optional(),
     type: z.string().trim().max(30).nullable().optional(),
     stock: z.number().int().min(0).max(10000).default(10),
-    cod_enabled: z.boolean().optional().default(false)
+    cod_enabled: z.boolean().optional().default(false),
+    gst_included: z.boolean().optional().default(true),
+    gst_rate: z.number().min(0).max(50).optional().default(18)
   })
   .strict();
 
@@ -162,6 +164,11 @@ function normalizeProductRow(row) {
   if (!row) return row;
   const specs = row.specs && typeof row.specs === "object" ? { ...row.specs } : {};
   const codEnabled = typeof row.cod_enabled === "boolean" ? row.cod_enabled : Boolean(specs.cod_enabled);
+  const gstIncluded = typeof row.gst_included === "boolean"
+    ? row.gst_included
+    : (typeof specs._gst_included === "boolean" ? specs._gst_included : true);
+  const rawGstRate = row.gst_rate != null ? Number(row.gst_rate) : (specs._gst_rate != null ? Number(specs._gst_rate) : 18);
+  const gstRate = Number.isFinite(rawGstRate) ? Math.max(0, Math.min(50, rawGstRate)) : 18;
   const rawVariants = Array.isArray(row.variants) ? row.variants : Array.isArray(specs._variants) ? specs._variants : undefined;
   const pricedVariants = Array.isArray(rawVariants) ? rawVariants.filter((v) => Number(v && v.price) > 0) : undefined;
   const variantLabel = row.variantLabel || specs._variantLabel || undefined;
@@ -169,8 +176,10 @@ function normalizeProductRow(row) {
   delete specs._variants;
   delete specs._variantLabel;
   delete specs._singleDimension;
+  delete specs._gst_included;
+  delete specs._gst_rate;
   delete specs.cod_enabled;
-  const out = { ...row, specs, cod_enabled: codEnabled };
+  const out = { ...row, specs, cod_enabled: codEnabled, gst_included: gstIncluded, gst_rate: gstRate };
   if (pricedVariants && pricedVariants.length > 1) {
     out.variants = pricedVariants;
     out.price = Math.min(...pricedVariants.map((v) => Number(v.price)));
@@ -228,17 +237,23 @@ router.post("/", requireAdmin, async (req, res) => {
   }
 
   try {
+    const { gst_included, gst_rate, ...dbPayload } = parsed.data;
+    const specsWithMeta = {
+      ...(dbPayload.specs && typeof dbPayload.specs === "object" ? dbPayload.specs : {}),
+      _gst_included: gst_included !== false,
+      _gst_rate: gst_rate != null ? Number(gst_rate) : 18
+    };
     let { data, error } = await supabase
       .from("products")
-      .insert(parsed.data)
+      .insert({ ...dbPayload, specs: specsWithMeta })
       .select("*")
       .single();
 
     if (error && isMissingCodColumn(error)) {
-      const { cod_enabled, ...rest } = parsed.data;
+      const { cod_enabled, ...rest } = dbPayload;
       const fallback = await supabase
         .from("products")
-        .insert({ ...rest, specs: { cod_enabled: Boolean(cod_enabled) } })
+        .insert({ ...rest, specs: { ...specsWithMeta, cod_enabled: Boolean(cod_enabled) } })
         .select("*")
         .single();
       data = fallback.data;
@@ -267,22 +282,38 @@ router.put("/:id", requireAdmin, async (req, res) => {
   }
 
   try {
+    const { gst_included, gst_rate, ...dbPatch } = parsed.data;
+    const { data: existingRow } = await supabase
+      .from("products")
+      .select("specs")
+      .eq("id", req.params.id)
+      .maybeSingle();
+    const prevSpecs = existingRow && existingRow.specs && typeof existingRow.specs === "object" ? existingRow.specs : {};
+    const mergedSpecs = {
+      ...(dbPatch.specs && typeof dbPatch.specs === "object" ? dbPatch.specs : prevSpecs)
+    };
+    // Preserve internal metadata stored in specs unless explicitly updated
+    if (prevSpecs._variants && !mergedSpecs._variants) mergedSpecs._variants = prevSpecs._variants;
+    if (prevSpecs._variantLabel && !mergedSpecs._variantLabel) mergedSpecs._variantLabel = prevSpecs._variantLabel;
+    if (typeof prevSpecs._singleDimension === "boolean" && mergedSpecs._singleDimension === undefined) {
+      mergedSpecs._singleDimension = prevSpecs._singleDimension;
+    }
+    if (typeof gst_included === "boolean") mergedSpecs._gst_included = gst_included;
+    else if (typeof prevSpecs._gst_included === "boolean") mergedSpecs._gst_included = prevSpecs._gst_included;
+    if (gst_rate != null) mergedSpecs._gst_rate = Number(gst_rate);
+    else if (prevSpecs._gst_rate != null) mergedSpecs._gst_rate = prevSpecs._gst_rate;
+
     let { data, error } = await supabase
       .from("products")
-      .update({ ...parsed.data, updated_at: new Date().toISOString() })
+      .update({ ...dbPatch, specs: mergedSpecs, updated_at: new Date().toISOString() })
       .eq("id", req.params.id)
       .select("*")
       .maybeSingle();
 
     if (error && isMissingCodColumn(error)) {
-      const { cod_enabled, ...rest } = parsed.data;
-      const { data: existing } = await supabase
-        .from("products")
-        .select("specs")
-        .eq("id", req.params.id)
-        .maybeSingle();
+      const { cod_enabled, ...rest } = dbPatch;
       const nextSpecs = {
-        ...(existing && existing.specs && typeof existing.specs === "object" ? existing.specs : {}),
+        ...mergedSpecs,
         ...(typeof cod_enabled === "boolean" ? { cod_enabled } : {})
       };
       const fallback = await supabase

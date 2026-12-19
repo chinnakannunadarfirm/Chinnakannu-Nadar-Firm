@@ -822,7 +822,10 @@
           <div class="admin-card-meta">${esc(p.brand)} . ${esc(getCategoryLabel(p.category))}</div>
           <h3 class="admin-card-title">${esc(p.name)}</h3>
           <div class="admin-card-id">${esc(p.id)}</div>
-          <div class="admin-card-price">${formatProductPrice(p.price)}</div>
+          <div class="admin-card-price-row">
+            <div class="admin-card-price">${formatProductPrice(p.price)}</div>
+            <span class="admin-gst-tag${p.gst_included === false ? " is-extra" : ""}">${p.gst_included === false ? `+${Number(p.gst_rate != null ? p.gst_rate : 18)}% GST` : "Incl. GST"}</span>
+          </div>
           ${Array.isArray(p.sizes) && p.sizes.length ? `<div class="admin-card-sizes">${p.sizes.slice(0, 4).map((s) => `<span class="admin-card-size-tag">${esc(s)}</span>`).join("")}${p.sizes.length > 4 ? `<span class="admin-card-size-tag">+${p.sizes.length - 4} more</span>` : ""}</div>` : ""}
           <label class="admin-cod-toggle">
             <input type="checkbox" data-cod-toggle="${esc(p.id)}"${p.cod_enabled ? " checked" : ""}>
@@ -1272,6 +1275,41 @@
     }
   }
 
+  const prodGstIncludedEl = document.getElementById("prodGstIncluded");
+  const prodGstRateWrap = document.getElementById("prodGstRateWrap");
+  const prodGstRateEl = document.getElementById("prodGstRate");
+  const prodGstPreview = document.getElementById("prodGstPreview");
+  const prodPriceEl = document.getElementById("prodPrice");
+
+  function syncGstFormUI() {
+    if (!prodGstIncludedEl) return;
+    const isIncluded = prodGstIncludedEl.value !== "excluded";
+    if (prodGstRateWrap) prodGstRateWrap.hidden = isIncluded;
+    if (prodGstRateEl) prodGstRateEl.required = !isIncluded;
+    if (!prodGstPreview) return;
+    const price = Math.max(0, Number(prodPriceEl && prodPriceEl.value) || 0);
+    const rate = Math.max(0, Math.min(50, Number(prodGstRateEl && prodGstRateEl.value) || 0));
+    if (price <= 0) {
+      prodGstPreview.innerHTML = isIncluded
+        ? "Listed MRP already includes GST (base + GST breakdown shown at checkout)."
+        : `Extra <strong>${rate}% GST</strong> will be added on top of the price at checkout.`;
+      return;
+    }
+    if (isIncluded) {
+      const gstAmt = Math.round(price - price / 1.18);
+      const baseAmt = Math.max(0, price - gstAmt);
+      prodGstPreview.innerHTML = `MRP includes 18% GST: Base <strong>${formatPrice(baseAmt)}</strong> + GST <strong>${formatPrice(gstAmt)}</strong> = <strong>${formatPrice(price)}</strong> payable.`;
+    } else {
+      const gstAmt = Math.round((price * rate) / 100);
+      const payable = price + gstAmt;
+      prodGstPreview.innerHTML = `GST extra: Base <strong>${formatPrice(price)}</strong> + ${rate}% GST (<strong>${formatPrice(gstAmt)}</strong>) = <strong>${formatPrice(payable)}</strong> payable at checkout.`;
+    }
+  }
+
+  if (prodGstIncludedEl) prodGstIncludedEl.addEventListener("change", syncGstFormUI);
+  if (prodGstRateEl) prodGstRateEl.addEventListener("input", syncGstFormUI);
+  if (prodPriceEl) prodPriceEl.addEventListener("input", syncGstFormUI);
+
   function openProductModal(product = null) {
     productForm.reset();
     document.getElementById("editOriginalId").value = product ? product.id : "";
@@ -1283,6 +1321,8 @@
       document.getElementById("prodBrand").value = product.brand || "";
       document.getElementById("prodCategory").value = product.category || "";
       document.getElementById("prodPrice").value = product.price != null ? product.price : "";
+      if (prodGstIncludedEl) prodGstIncludedEl.value = product.gst_included === false ? "excluded" : "included";
+      if (prodGstRateEl) prodGstRateEl.value = product.gst_rate != null ? product.gst_rate : 18;
       prodImageInput.value = product.image || "";
       document.getElementById("prodBadge").value = product.badge || "";
       const homeEl = document.getElementById("prodShowOnHome");
@@ -1298,12 +1338,15 @@
       selectedSizes = [];
       const defaultCat = prodCategorySelect ? prodCategorySelect.value : "mattresses";
       renderCategoryFormControls(defaultCat, {}, null);
+      if (prodGstIncludedEl) prodGstIncludedEl.value = "included";
+      if (prodGstRateEl) prodGstRateEl.value = 18;
       const homeEl = document.getElementById("prodShowOnHome");
       if (homeEl) homeEl.checked = false;
       const codEl = document.getElementById("prodCodEnabled");
       if (codEl) codEl.checked = false;
       syncImagePreview("");
     }
+    syncGstFormUI();
     if (customSizeWidth) customSizeWidth.value = "";
     if (customSizeHeight) customSizeHeight.value = "";
     if (customSizeText) customSizeText.value = "";
@@ -1766,6 +1809,11 @@
     const catId = document.getElementById("prodCategory").value;
     const catDetails = collectCategoryDetails(catId);
 
+    const gstIncludedVal = !prodGstIncludedEl || prodGstIncludedEl.value !== "excluded";
+    const gstRateVal = gstIncludedVal
+      ? 18
+      : Math.max(0, Math.min(50, Number(prodGstRateEl && prodGstRateEl.value) || 0));
+
     const payload = {
       id: resolvedId,
       name: prodNameVal,
@@ -1781,7 +1829,9 @@
       specs: catDetails.specs,
       firmness: catDetails.firmness,
       type: catDetails.type,
-      cod_enabled: Boolean(codEl && codEl.checked)
+      cod_enabled: Boolean(codEl && codEl.checked),
+      gst_included: gstIncludedVal,
+      gst_rate: gstRateVal
     };
 
     try {

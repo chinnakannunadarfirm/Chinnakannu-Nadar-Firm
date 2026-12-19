@@ -506,6 +506,11 @@ function refreshLiveProducts() {
           .map((row) => {
             const specs = row.specs && typeof row.specs === "object" ? { ...row.specs } : {};
             const codEnabled = typeof row.cod_enabled === "boolean" ? row.cod_enabled : Boolean(specs.cod_enabled);
+            const gstIncluded = typeof row.gst_included === "boolean"
+              ? row.gst_included
+              : (typeof specs._gst_included === "boolean" ? specs._gst_included : true);
+            const rawGstRate = row.gst_rate != null ? Number(row.gst_rate) : (specs._gst_rate != null ? Number(specs._gst_rate) : 18);
+            const gstRate = Number.isFinite(rawGstRate) ? Math.max(0, Math.min(50, rawGstRate)) : 18;
             const rawVars = Array.isArray(row.variants) ? row.variants : (Array.isArray(specs._variants) ? specs._variants : null);
             const pricedVars = rawVars ? rawVars.filter((v) => Number(v && v.price) > 0) : null;
             const variantLabel = row.variantLabel || specs._variantLabel;
@@ -513,8 +518,10 @@ function refreshLiveProducts() {
             delete specs._variants;
             delete specs._variantLabel;
             delete specs._singleDimension;
+            delete specs._gst_included;
+            delete specs._gst_rate;
             delete specs.cod_enabled;
-            const out = { ...row, specs, cod_enabled: codEnabled };
+            const out = { ...row, specs, cod_enabled: codEnabled, gst_included: gstIncluded, gst_rate: gstRate };
             if (pricedVars && pricedVars.length > 1) {
               out.variants = pricedVars;
               out.price = Math.min(...pricedVars.map((v) => Number(v.price)));
@@ -544,6 +551,11 @@ function refreshLiveProducts() {
             .map((row) => {
               const specs = row.specs && typeof row.specs === "object" ? { ...row.specs } : {};
               const codEnabled = typeof row.cod_enabled === "boolean" ? row.cod_enabled : Boolean(specs.cod_enabled);
+              const gstIncluded = typeof row.gst_included === "boolean"
+                ? row.gst_included
+                : (typeof specs._gst_included === "boolean" ? specs._gst_included : true);
+              const rawGstRate = row.gst_rate != null ? Number(row.gst_rate) : (specs._gst_rate != null ? Number(specs._gst_rate) : 18);
+              const gstRate = Number.isFinite(rawGstRate) ? Math.max(0, Math.min(50, rawGstRate)) : 18;
               const rawVars = Array.isArray(row.variants) ? row.variants : (Array.isArray(specs._variants) ? specs._variants : null);
               const pricedVars = rawVars ? rawVars.filter((v) => Number(v && v.price) > 0) : null;
               const variantLabel = row.variantLabel || specs._variantLabel;
@@ -551,9 +563,11 @@ function refreshLiveProducts() {
               delete specs._variants;
               delete specs._variantLabel;
               delete specs._singleDimension;
+              delete specs._gst_included;
+              delete specs._gst_rate;
               delete specs.cod_enabled;
               const { created_at: _c, updated_at: _u, ...rest } = row;
-              const out = { ...rest, specs, cod_enabled: codEnabled };
+              const out = { ...rest, specs, cod_enabled: codEnabled, gst_included: gstIncluded, gst_rate: gstRate };
               if (pricedVars && pricedVars.length > 1) {
                 out.variants = pricedVars;
                 out.price = Math.min(...pricedVars.map((v) => Number(v.price)));

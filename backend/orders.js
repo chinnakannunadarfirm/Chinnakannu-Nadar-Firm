@@ -197,6 +197,11 @@ router.post("/", orderLimiter, requireAuth, async (req, res) => {
               : `Only ${p.stock} unit(s) of ${p.name} available in showroom stock.`
         });
       }
+      const gstIncluded = typeof p.gst_included === "boolean"
+        ? p.gst_included
+        : (p.specs && typeof p.specs === "object" && typeof p.specs._gst_included === "boolean" ? p.specs._gst_included : true);
+      const rawRate = p.gst_rate != null ? Number(p.gst_rate) : (p.specs && p.specs._gst_rate != null ? Number(p.specs._gst_rate) : 18);
+      const gstRate = Number.isFinite(rawRate) ? Math.max(0, Math.min(50, rawRate)) : 18;
       neededById.set(it.id, nextNeed);
       subtotal += unitPrice * it.qty;
       resolvedItems.push({
@@ -205,14 +210,33 @@ router.post("/", orderLimiter, requireAuth, async (req, res) => {
         brand: p.brand,
         price: unitPrice,
         size: it.size,
-        qty: it.qty
+        qty: it.qty,
+        gst_included: gstIncluded,
+        gst_rate: gstRate
       });
     }
 
     const couponRes = await evaluateCoupon(coupon, subtotal);
     const discount = couponRes.valid ? couponRes.discount : 0;
-    const total = subtotal > 0 ? Math.max(1, subtotal - discount) : 0;
-    const gstAmount = total > 0 ? Math.round(total - total / 1.18) : 0;
+    const discRatio = subtotal > 0 ? Math.max(0, (subtotal - discount) / subtotal) : 1;
+    let baseTotal = 0;
+    let gstAmount = 0;
+    for (const it of resolvedItems) {
+      const lineNet = it.price * it.qty * discRatio;
+      const rate = Number(it.gst_rate != null ? it.gst_rate : 18);
+      if (it.gst_included === false) {
+        const b = Math.round(lineNet);
+        const g = Math.round((lineNet * rate) / 100);
+        baseTotal += b;
+        gstAmount += g;
+      } else {
+        const pTotal = Math.round(lineNet);
+        const g = rate > 0 ? Math.round(pTotal - pTotal / (1 + rate / 100)) : 0;
+        baseTotal += Math.max(0, pTotal - g);
+        gstAmount += g;
+      }
+    }
+    const total = subtotal > 0 ? Math.max(1, baseTotal + gstAmount) : 0;
     const orderRef = `PCN-${Math.floor(100000 + Math.random() * 900000)}`;
     const isOnlinePay = total > 0 && !/delivery|cod|cash/i.test(customer.payment);
 

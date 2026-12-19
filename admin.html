@@ -15,7 +15,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
   <link rel="stylesheet" href="assets/css/style.css?v=87">
-  <link rel="stylesheet" href="assets/css/admin.css?v=70">
+  <link rel="stylesheet" href="assets/css/admin.css?v=71">
 </head>
 <body class="admin-body" data-page="admin">
 
@@ -292,6 +292,23 @@
           </div>
         </div>
 
+        <div class="admin-gst-box">
+          <div class="admin-grid-2">
+            <div class="admin-field">
+              <label for="prodGstIncluded">GST Pricing</label>
+              <select id="prodGstIncluded">
+                <option value="included">GST Included in Price (MRP)</option>
+                <option value="excluded">GST Not Included (Add extra at checkout)</option>
+              </select>
+            </div>
+            <div class="admin-field" id="prodGstRateWrap" hidden>
+              <label for="prodGstRate">GST Rate (%) *</label>
+              <input type="number" id="prodGstRate" min="0" max="50" step="0.5" value="18" placeholder="e.g. 18">
+            </div>
+          </div>
+          <p class="admin-gst-preview" id="prodGstPreview"></p>
+        </div>
+
         <div class="admin-grid-2">
           <div class="admin-field">
             <label for="prodImageFile">Product Image *</label>
@@ -468,6 +485,6 @@
   <div id="adminToast" class="admin-toast" role="status" aria-live="polite"></div>
 
   <script src="assets/js/data.js?v=80" defer></script>
-  <script src="assets/js/admin.js?v=78" defer></script>
+  <script src="assets/js/admin.js?v=79" defer></script>
 </body>
 </html>
