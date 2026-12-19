@@ -3528,8 +3528,9 @@
               <p class="rp-dash" aria-hidden="true">${dashes}</p>
               ${itemsHtml}
               <p class="rp-dash" aria-hidden="true">${dashes}</p>
-              <p class="rp-row rp-muted"><span>Subtotal</span><span class="rp-num">&#8377;${money(subtotal)}</span></p>
               ${discount > 0 ? `<p class="rp-row rp-muted"><span>Coupon (${esc(coupon)})</span><span class="rp-num">-&#8377;${money(discount)}</span></p>` : ""}
+              <p class="rp-row rp-muted"><span>Base Price (excl. GST)</span><span class="rp-num">&#8377;${money(Math.max(0, total - calcGst(total)))}</span></p>
+              <p class="rp-row rp-muted"><span>GST 18%</span><span class="rp-num">&#8377;${money(calcGst(total))}</span></p>
               <p class="rp-row rp-muted"><span>Delivery &amp; Setup</span><span>Charged at delivery</span></p>
               <p class="rp-row rp-muted"><span>Payment</span><span class="rp-row-name" style="max-width:130px;text-align:right">${esc(payment)}</span></p>
               <p class="rp-total"><span>Total</span><span class="rp-num">&#8377;${money(total)}</span></p>
@@ -3931,9 +3932,11 @@
           <div class="price">${fmtPrice(unit * it.qty)}</div>
         </div>`;
       }).join("");
-      $("[data-rec-sub]", receiptEl).textContent = fmtPrice(subtotal);
+      const recGst = orderObj.gst != null ? Number(orderObj.gst) : calcGst(total);
+      const recBase = Math.max(0, total - recGst);
+      $("[data-rec-sub]", receiptEl).textContent = fmtPrice(recBase);
       const recGstEl = $("[data-rec-gst]", receiptEl);
-      if (recGstEl) recGstEl.textContent = fmtPrice(orderObj.gst != null ? orderObj.gst : calcGst(total));
+      if (recGstEl) recGstEl.textContent = fmtPrice(recGst);
       const recDiscRow = $("[data-rec-disc-row]", receiptEl);
       if (discount > 0) {
         recDiscRow.hidden = false;
@@ -4155,11 +4158,13 @@
       const res = calcCoupon(couponCode, sum);
       const disc = res.valid ? res.discount : 0;
       const total = Math.max(0, sum - disc);
-      const subLabel = sum > 0 ? (hasQuote ? `${fmtPrice(sum)} + quote` : fmtPrice(sum)) : "Price on Request";
+      const gst = total > 0 ? calcGst(total) : 0;
+      const basePrice = Math.max(0, total - gst);
+      const subLabel = total > 0 ? (hasQuote ? `${fmtPrice(basePrice)} + quote` : fmtPrice(basePrice)) : "Price on Request";
       const totLabel = total > 0 ? (hasQuote ? `${fmtPrice(total)} + quote` : fmtPrice(total)) : "Price on Request";
       $("[data-cp-sub]", root).textContent = subLabel;
       const gstEl = $("[data-cp-gst]", root);
-      if (gstEl) gstEl.textContent = total > 0 ? fmtPrice(calcGst(total)) : "On quote";
+      if (gstEl) gstEl.textContent = total > 0 ? fmtPrice(gst) : "On quote";
       const discRow = $("[data-cp-disc-row]", root);
       if (res.valid) {
         discRow.hidden = false;
