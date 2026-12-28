@@ -1,0 +1,6 @@
+assets/Product Catalogue/
+backend/.env
+.env
+.env.*
+*.log
+*.bak

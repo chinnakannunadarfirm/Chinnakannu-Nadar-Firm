@@ -9,3 +9,4 @@ backend/.env
 *.pem
 *.key
 *.bak
+assets/Product Catalogue/
