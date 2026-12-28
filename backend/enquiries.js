@@ -18,8 +18,13 @@ const createEnquirySchema = z
   .object({
     type: z.string().trim().max(40).default("showroom"),
     name: z.string().trim().min(2, "Please enter your name").max(120),
-    phone: z.string().trim().min(8, "Please enter a valid phone number").max(30),
-    email: z.string().trim().max(180).optional().default(""),
+    phone: z
+      .string()
+      .trim()
+      .min(8, "Please enter a valid phone number")
+      .max(30)
+      .refine((v) => v.replace(/\D/g, "").length >= 8, "Please enter a valid phone number"),
+    email: z.string().trim().email("Please enter a valid email address").or(z.literal("")).optional().default(""),
     product: z.string().trim().max(200).optional().default(""),
     visit_date: z.string().trim().max(30).optional().default(""),
     message: z.string().trim().max(1000).optional().default("")

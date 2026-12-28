@@ -44,9 +44,9 @@ app.use((req, res, next) => {
   return next();
 });
 
-// Block access to dotfiles, .git, .env, server source code, SQL schemas, backups, and config files
+// Block access to dotfiles, .git, .env, server source code, SQL schemas, raw catalogues, backups, and config files
 const SENSITIVE_PATH_RE =
-  /(?:^|\/)\.|^\/(?:backend|db|node_modules)(?:\/|$)|^\/(?:package(?:-lock)?\.json|vercel\.json|api\/index\.js)$|\.(?:env|sql|map|bak|log|pem|key)$/i;
+  /(?:^|\/)\.|^\/(?:backend|db|node_modules|assets\/Product Catalogue)(?:\/|$)|^\/(?:package(?:-lock)?\.json|vercel\.json|api\/index\.js)$|\.(?:env|sql|map|bak|log|pem|key)$/i;
 app.use((req, res, next) => {
   let decodedPath = req.path;
   try {
@@ -193,7 +193,7 @@ app.use("/api", (req, res, next) => {
 
   const ct = String(req.get("content-type") || "").toLowerCase();
   const isUpload = req.path === "/products/upload";
-  const hasBody = Number(req.get("content-length") || 0) > 0;
+  const hasBody = Number(req.get("content-length") || 0) > 0 || Boolean(req.get("transfer-encoding"));
   if (hasBody) {
     if (isUpload && !ct.startsWith("multipart/form-data")) {
       return res.status(415).json({ error: "Unsupported media type. Expected multipart/form-data." });
@@ -310,9 +310,8 @@ app.use((err, req, res, _next) => {
   return res.status(500).json({ error: "Internal server error" });
 });
 
-warmCache();
-
 if (require.main === module) {
+  warmCache();
   app.listen(PORT, () => {
     console.log(`PCNF server running on http://localhost:${PORT}`);
   });

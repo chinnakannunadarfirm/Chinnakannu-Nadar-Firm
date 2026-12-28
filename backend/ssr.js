@@ -479,6 +479,17 @@ function invalidateProductCache() {
   productsInFlight = null;
 }
 
+function invalidateSessionCache(token, userId) {
+  if (token) sessionCache.delete(token);
+  if (userId != null) {
+    for (const [k, entry] of sessionCache.entries()) {
+      if (entry && entry.user && String(entry.user.id) === String(userId)) {
+        sessionCache.delete(k);
+      }
+    }
+  }
+}
+
 function getFallbackProducts() {
   if (fallbackProductsCache) return fallbackProductsCache;
   try {
@@ -715,15 +726,6 @@ function buildItemListJsonLd(products, siteBase = "https://p-chinnakannu-nadar-f
               "@type": "FurnitureStore",
               name: "P Chinnakannu Nadar Firm",
               url: `${base}/`
-            },
-            shippingDetails: {
-              "@type": "OfferShippingDetails",
-              shippingRate: { "@type": "MonetaryAmount", value: "0", currency: "INR" },
-              shippingDestination: {
-                "@type": "DefinedRegion",
-                addressCountry: "IN",
-                addressRegion: "TN"
-              }
             }
           }
         }
@@ -741,14 +743,17 @@ async function resolveSessionUser(req) {
     return cached.user;
   }
   try {
-    const decoded = jwt.verify(token, secret);
+    const decoded = jwt.verify(token, secret, { algorithms: ["HS256"] });
+    if (!decoded || decoded.purpose !== "session" || typeof decoded.tv !== "number" || !decoded.sub) {
+      return null;
+    }
     const { data: user } = await supabase
       .from("users")
       .select("id, name, email, phone, address, city, pin, role, token_version, created_at")
       .eq("id", decoded.sub)
       .maybeSingle();
     if (!user) return null;
-    if (typeof decoded.tv === "number" && Number(user.token_version || 0) !== decoded.tv) {
+    if (Number(user.token_version || 0) !== decoded.tv) {
       sessionCache.delete(token);
       return null;
     }
@@ -762,13 +767,17 @@ async function resolveSessionUser(req) {
 }
 
 async function fetchUserOrders(user) {
-  if (!user) return [];
+  if (!user || !Number.isInteger(Number(user.id))) return [];
   try {
-    const safeEmail = String(user.email || "").replace(/"/g, "");
+    const uid = Number(user.id);
+    const safeEmail = String(user.email || "").replace(/["(),\\]/g, "").trim().toLowerCase();
+    const orExpr = safeEmail
+      ? `user_id.eq.${uid},and(user_id.is.null,customer_email.eq."${safeEmail}")`
+      : `user_id.eq.${uid}`;
     const { data } = await supabase
       .from("orders")
       .select("*")
-      .or(`user_id.eq.${Number(user.id)},customer_email.eq."${safeEmail}"`)
+      .or(orExpr)
       .order("created_at", { ascending: false })
       .limit(50);
     return (data || []).map((row) => {
@@ -779,10 +788,10 @@ async function fetchUserOrders(user) {
         status: row.status || "Confirmed",
         paymentStatus: row.payment_status || "pending",
         items: Array.isArray(row.items) ? row.items : [],
-        subtotal: Number(row.subtotal || total),
+        subtotal: row.subtotal != null ? Number(row.subtotal) : total,
         discount: Number(row.discount || 0),
         coupon: row.coupon_code || "",
-        gst: Number(row.gst_amount || Math.round(total - total / 1.18)),
+        gst: row.gst_amount != null ? Number(row.gst_amount) : Math.round(total - total / 1.18),
         total,
         customer: {
           name: row.customer_name || "",
@@ -812,8 +821,8 @@ async function fetchTrackedOrder(orderRef, user) {
     const isOwnerOrAdmin =
       user &&
       (user.role === "admin" ||
-        user.id === row.user_id ||
-        (row.customer_email && user.email === row.customer_email.toLowerCase()));
+        (row.user_id != null && Number(user.id) === Number(row.user_id)) ||
+        (row.user_id == null && row.customer_email && String(user.email || "").toLowerCase() === String(row.customer_email).toLowerCase()));
     const rawPhone = row.customer_phone || "";
     const rawName = (row.customer_name || "").trim();
     return {
@@ -821,10 +830,10 @@ async function fetchTrackedOrder(orderRef, user) {
       orderId: row.order_ref || ref,
       status: row.status || "Confirmed",
       items: Array.isArray(row.items) ? row.items : [],
-      subtotal: Number(row.subtotal || total),
+      subtotal: row.subtotal != null ? Number(row.subtotal) : total,
       discount: Number(row.discount || 0),
       coupon: row.coupon_code || "",
-      gst: Number(row.gst_amount || Math.round(total - total / 1.18)),
+      gst: row.gst_amount != null ? Number(row.gst_amount) : Math.round(total - total / 1.18),
       total,
       customer: {
         name: isOwnerOrAdmin ? rawName : (rawName ? `${rawName.charAt(0)}***` : "Customer"),
@@ -1218,4 +1227,4 @@ function warmCache() {
   getLiveProducts().catch(() => {});
 }
 
-module.exports = { ssrMiddleware, invalidateProductCache, warmCache, getLiveProducts };
+module.exports = { ssrMiddleware, invalidateProductCache, invalidateSessionCache, warmCache, getLiveProducts };

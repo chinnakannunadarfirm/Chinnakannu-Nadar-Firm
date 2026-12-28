@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const express = require("express");
 const rateLimit = require("express-rate-limit");
 const { z } = require("zod");
@@ -9,6 +10,44 @@ const { loadActiveCoupons } = require("./coupons");
 const router = express.Router();
 
 const ORDER_STATUSES = ["Confirmed", "Packed", "Out for Delivery", "Delivered", "Cancelled"];
+const VALID_PAYMENT_RE =
+  /^(?:Pay on Delivery|UPI(?:\s*\([^)]{3,60}\))?|Card(?:\s+ending in\s+\d{4})?|Net Banking(?:\s*\([^)]{2,50}\))?)$/i;
+
+function extractGstConfig(p) {
+  const gstIncluded =
+    typeof p.gst_included === "boolean"
+      ? p.gst_included
+      : (p.specs && typeof p.specs === "object" && typeof p.specs._gst_included === "boolean" ? p.specs._gst_included : true);
+  const rawRate =
+    p.gst_rate != null ? Number(p.gst_rate) : (p.specs && p.specs._gst_rate != null ? Number(p.specs._gst_rate) : 18);
+  const gstRate = Number.isFinite(rawRate) ? Math.max(0, Math.min(50, rawRate)) : 18;
+  return { gstIncluded, gstRate };
+}
+
+function calculateOrderTotals(resolvedItems, discount = 0) {
+  const subtotal = resolvedItems.reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
+  const cleanDisc = Math.min(Math.max(0, Number(discount) || 0), subtotal);
+  const discRatio = subtotal > 0 ? Math.max(0, (subtotal - cleanDisc) / subtotal) : 1;
+  let baseTotal = 0;
+  let gstAmount = 0;
+  for (const it of resolvedItems) {
+    const lineNet = Number(it.price || 0) * Number(it.qty || 0) * discRatio;
+    const rate = Number(it.gst_rate != null ? it.gst_rate : 18);
+    if (it.gst_included === false) {
+      const b = Math.round(lineNet);
+      const g = Math.round((lineNet * rate) / 100);
+      baseTotal += b;
+      gstAmount += g;
+    } else {
+      const pTotal = Math.round(lineNet);
+      const g = rate > 0 ? Math.round(pTotal - pTotal / (1 + rate / 100)) : 0;
+      baseTotal += Math.max(0, pTotal - g);
+      gstAmount += g;
+    }
+  }
+  const total = subtotal > 0 ? Math.max(0, baseTotal + gstAmount) : 0;
+  return { subtotal, discount: cleanDisc, baseTotal, gstAmount, total };
+}
 
 const orderLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -52,10 +91,10 @@ function serializeOrder(row) {
     status: row.status || "Confirmed",
     paymentStatus: row.payment_status || "pending",
     items,
-    subtotal: Number(row.subtotal || total),
+    subtotal: row.subtotal != null ? Number(row.subtotal) : total,
     discount: Number(row.discount || 0),
     coupon: row.coupon_code || "",
-    gst: Number(row.gst_amount || Math.round(total - total / 1.18)),
+    gst: row.gst_amount != null ? Number(row.gst_amount) : Math.round(total - total / 1.18),
     total,
     customer: {
       name: row.customer_name || "",
@@ -72,18 +111,26 @@ function serializeOrder(row) {
   };
 }
 
+const orderItemSchema = z
+  .object({
+    id: z.string().trim().min(1).max(120),
+    size: z.string().trim().max(60).default("Standard"),
+    qty: z.number().int().min(1).max(20)
+  })
+  .strict();
+
+const validateCouponSchema = z
+  .object({
+    code: z.string().trim().max(40).optional().default(""),
+    items: z.array(orderItemSchema).max(40).optional().default([]),
+    subtotal: z.number().min(0).max(100000000).optional()
+  })
+  .strict();
+
 const createOrderSchema = z
   .object({
     items: z
-      .array(
-        z
-          .object({
-            id: z.string().trim().min(1).max(120),
-            size: z.string().trim().max(60).default("Standard"),
-            qty: z.number().int().min(1).max(20)
-          })
-          .strict()
-      )
+      .array(orderItemSchema)
       .min(1, "Your cart is empty")
       .max(40),
     coupon: z.string().trim().max(40).optional().default(""),
@@ -99,7 +146,13 @@ const createOrderSchema = z
         city: z.string().trim().min(2, "City is required").max(80),
         pin: z.string().trim().regex(/^[1-9]\d{5}$/, "Enter a valid 6-digit Indian pincode"),
         notes: z.string().trim().max(400).optional().default(""),
-        payment: z.string().trim().min(2).max(80).default("UPI")
+        payment: z
+          .string()
+          .trim()
+          .min(2)
+          .max(80)
+          .refine((v) => VALID_PAYMENT_RE.test(v), "Select a valid payment method (UPI, Card, Net Banking, or Pay on Delivery)")
+          .default("UPI")
       })
       .strict()
   })
@@ -125,30 +178,51 @@ function resolveVariantPrice(product, sizeLabel) {
   return Number(product.price) || 0;
 }
 
-// Public: validate coupon server-side against live product prices
-router.post("/validate-coupon", async (req, res) => {
-  const code = String((req.body && req.body.code) || "").trim();
-  const items = Array.isArray(req.body && req.body.items) ? req.body.items : [];
-  let subtotal = Number(req.body && req.body.subtotal) || 0;
+// Public: validate coupon server-side against live product prices & GST rules
+router.post("/validate-coupon", orderLimiter, async (req, res) => {
+  const parsed = validateCouponSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0].message });
+  }
+  const { code, items } = parsed.data;
+  let subtotal = Number(parsed.data.subtotal || 0);
 
   try {
     if (items.length) {
-      const ids = [...new Set(items.map((x) => String(x.id)))];
-      const { data: prods } = await supabase.from("products").select("id, price, specs").in("id", ids);
-      if (prods && prods.length) {
-        const prodMap = new Map(prods.map((p) => [p.id, p]));
-        subtotal = items.reduce((s, it) => s + resolveVariantPrice(prodMap.get(it.id), it.size) * Math.max(1, Number(it.qty) || 1), 0);
+      const ids = [...new Set(items.map((x) => x.id))];
+      const { data: prods, error: prodErr } = await supabase.from("products").select("*").in("id", ids);
+      if (prodErr) throw prodErr;
+      const prodMap = new Map((prods || []).map((p) => [p.id, p]));
+      const resolved = [];
+      for (const it of items) {
+        const p = prodMap.get(it.id);
+        if (!p) continue;
+        const unit = Math.max(0, resolveVariantPrice(p, it.size));
+        const { gstIncluded, gstRate } = extractGstConfig(p);
+        resolved.push({ price: unit, qty: it.qty, gst_included: gstIncluded, gst_rate: gstRate });
       }
+      subtotal = resolved.reduce((s, it) => s + it.price * it.qty, 0);
+      const result = await evaluateCoupon(code, subtotal);
+      const calc = calculateOrderTotals(resolved, result.valid ? result.discount : 0);
+      return res.json({
+        ...result,
+        subtotal: calc.subtotal,
+        base: calc.baseTotal,
+        gst: calc.gstAmount,
+        total: calc.total
+      });
     }
     const result = await evaluateCoupon(code, subtotal);
-    return res.json({ ...result, subtotal, total: Math.max(0, subtotal - result.discount) });
+    const total = Math.max(0, subtotal - (result.valid ? result.discount : 0));
+    const gst = total > 0 ? Math.round(total - total / 1.18) : 0;
+    return res.json({ ...result, subtotal, base: Math.max(0, total - gst), gst, total });
   } catch (err) {
     console.error("POST /api/orders/validate-coupon error:", err.message);
     return res.status(500).json({ error: "Unable to validate coupon" });
   }
 });
 
-// Authenticated only: place order / complete payment with authoritative DB pricing and stock check
+// Authenticated only: place order / complete payment with authoritative DB pricing, GST, and atomic stock rollback
 router.post("/", orderLimiter, requireAuth, async (req, res) => {
   const parsed = createOrderSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -156,6 +230,24 @@ router.post("/", orderLimiter, requireAuth, async (req, res) => {
   }
 
   const { items, coupon, customer } = parsed.data;
+  const decremented = [];
+
+  async function rollbackStock() {
+    for (const entry of decremented) {
+      try {
+        const { data: cur } = await supabase.from("products").select("stock").eq("id", entry.id).maybeSingle();
+        if (cur) {
+          await supabase
+            .from("products")
+            .update({ stock: Number(cur.stock || 0) + entry.qty, updated_at: new Date().toISOString() })
+            .eq("id", entry.id);
+        }
+      } catch (rbErr) {
+        console.error(`Stock rollback failed for ${entry.id}:`, rbErr.message);
+      }
+    }
+    if (decremented.length) invalidateProductCache();
+  }
 
   try {
     const ids = [...new Set(items.map((x) => x.id))];
@@ -169,7 +261,7 @@ router.post("/", orderLimiter, requireAuth, async (req, res) => {
 
     const isCodPayment = /delivery|cod|cash/i.test(customer.payment);
 
-    // Aggregate requested qty per product to verify stock and COD eligibility accurately
+    // Aggregate requested qty per product to verify pricing, stock, and COD eligibility accurately
     const neededById = new Map();
     const resolvedItems = [];
     let subtotal = 0;
@@ -180,6 +272,9 @@ router.post("/", orderLimiter, requireAuth, async (req, res) => {
         return res.status(400).json({ error: `Product "${it.id}" is no longer available.` });
       }
       const unitPrice = Math.max(0, resolveVariantPrice(p, it.size));
+      if (unitPrice <= 0) {
+        return res.status(400).json({ error: `${p.name} is not available for online checkout.` });
+      }
       const codAllowed = typeof p.cod_enabled === "boolean"
         ? p.cod_enabled
         : Boolean(p.specs && typeof p.specs === "object" && p.specs.cod_enabled);
@@ -197,11 +292,7 @@ router.post("/", orderLimiter, requireAuth, async (req, res) => {
               : `Only ${p.stock} unit(s) of ${p.name} available in showroom stock.`
         });
       }
-      const gstIncluded = typeof p.gst_included === "boolean"
-        ? p.gst_included
-        : (p.specs && typeof p.specs === "object" && typeof p.specs._gst_included === "boolean" ? p.specs._gst_included : true);
-      const rawRate = p.gst_rate != null ? Number(p.gst_rate) : (p.specs && p.specs._gst_rate != null ? Number(p.specs._gst_rate) : 18);
-      const gstRate = Number.isFinite(rawRate) ? Math.max(0, Math.min(50, rawRate)) : 18;
+      const { gstIncluded, gstRate } = extractGstConfig(p);
       neededById.set(it.id, nextNeed);
       subtotal += unitPrice * it.qty;
       resolvedItems.push({
@@ -218,66 +309,89 @@ router.post("/", orderLimiter, requireAuth, async (req, res) => {
 
     const couponRes = await evaluateCoupon(coupon, subtotal);
     const discount = couponRes.valid ? couponRes.discount : 0;
-    const discRatio = subtotal > 0 ? Math.max(0, (subtotal - discount) / subtotal) : 1;
-    let baseTotal = 0;
-    let gstAmount = 0;
-    for (const it of resolvedItems) {
-      const lineNet = it.price * it.qty * discRatio;
-      const rate = Number(it.gst_rate != null ? it.gst_rate : 18);
-      if (it.gst_included === false) {
-        const b = Math.round(lineNet);
-        const g = Math.round((lineNet * rate) / 100);
-        baseTotal += b;
-        gstAmount += g;
-      } else {
-        const pTotal = Math.round(lineNet);
-        const g = rate > 0 ? Math.round(pTotal - pTotal / (1 + rate / 100)) : 0;
-        baseTotal += Math.max(0, pTotal - g);
-        gstAmount += g;
-      }
-    }
-    const total = subtotal > 0 ? Math.max(1, baseTotal + gstAmount) : 0;
-    const orderRef = `PCN-${Math.floor(100000 + Math.random() * 900000)}`;
-    const isOnlinePay = total > 0 && !/delivery|cod|cash/i.test(customer.payment);
+    const calc = calculateOrderTotals(resolvedItems, discount);
+    const total = Math.max(1, calc.total);
+    const gstAmount = calc.gstAmount;
+    const isOnlinePay = !isCodPayment;
 
-    // Decrement stock in Supabase for each ordered product
+    // Optimistic concurrency stock decrement with automatic rollback on conflict or error
     for (const [prodId, qtyUsed] of neededById.entries()) {
-      const p = prodMap.get(prodId);
-      const newStock = Math.max(0, Number(p.stock) - qtyUsed);
-      const { error: stockErr } = await supabase
-        .from("products")
-        .update({ stock: newStock, updated_at: new Date().toISOString() })
-        .eq("id", prodId);
-      if (stockErr) throw stockErr;
+      let currentStock = Number(prodMap.get(prodId).stock);
+      let updatedRow = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (currentStock < qtyUsed) {
+          await rollbackStock();
+          return res.status(409).json({
+            error:
+              currentStock === 0
+                ? `${prodMap.get(prodId).name} just went out of stock.`
+                : `Only ${currentStock} unit(s) of ${prodMap.get(prodId).name} left in stock.`
+          });
+        }
+        const { data: uRow, error: stockErr } = await supabase
+          .from("products")
+          .update({ stock: currentStock - qtyUsed, updated_at: new Date().toISOString() })
+          .eq("id", prodId)
+          .eq("stock", currentStock)
+          .select("id, stock")
+          .maybeSingle();
+        if (stockErr) {
+          await rollbackStock();
+          throw stockErr;
+        }
+        if (uRow) {
+          updatedRow = uRow;
+          break;
+        }
+        const { data: fresh } = await supabase.from("products").select("stock").eq("id", prodId).maybeSingle();
+        currentStock = fresh ? Number(fresh.stock || 0) : 0;
+      }
+      if (!updatedRow) {
+        await rollbackStock();
+        return res.status(409).json({ error: `Stock for ${prodMap.get(prodId).name} changed. Please try again.` });
+      }
+      decremented.push({ id: prodId, qty: qtyUsed });
     }
     invalidateProductCache();
 
-    const { data: created, error: insErr } = await supabase
-      .from("orders")
-      .insert({
-        order_ref: orderRef,
-        user_id: req.user ? req.user.sub : null,
-        items: resolvedItems,
-        subtotal,
-        discount,
-        coupon_code: couponRes.valid ? couponRes.code : "",
-        gst_amount: gstAmount,
-        amount_paise: total > 0 ? total * 100 : 1,
-        payment_method: customer.payment,
-        payment_status: isOnlinePay ? "paid" : "pending",
-        customer_name: customer.name,
-        customer_phone: customer.phone,
-        customer_email: customer.email || (req.user ? req.user.email : ""),
-        shipping_address: customer.address,
-        city: customer.city,
-        pin: customer.pin,
-        notes: customer.notes || "",
-        status: "Confirmed"
-      })
-      .select("*")
-      .single();
+    // Insert order with cryptographic order reference (retry once on rare order_ref collision)
+    let created = null;
+    let insErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const orderRef = `PCN-${crypto.randomInt(100000, 1000000)}`;
+      const resIns = await supabase
+        .from("orders")
+        .insert({
+          order_ref: orderRef,
+          user_id: req.user ? req.user.sub : null,
+          items: resolvedItems,
+          subtotal,
+          discount,
+          coupon_code: couponRes.valid ? couponRes.code : "",
+          gst_amount: gstAmount,
+          amount_paise: total * 100,
+          payment_method: customer.payment,
+          payment_status: isOnlinePay ? "paid" : "pending",
+          customer_name: customer.name,
+          customer_phone: customer.phone,
+          customer_email: customer.email || (req.user ? req.user.email : ""),
+          shipping_address: customer.address,
+          city: customer.city,
+          pin: customer.pin,
+          notes: customer.notes || "",
+          status: "Confirmed"
+        })
+        .select("*")
+        .single();
+      created = resIns.data;
+      insErr = resIns.error;
+      if (!insErr || insErr.code !== "23505") break;
+    }
 
-    if (insErr) throw insErr;
+    if (insErr) {
+      await rollbackStock();
+      throw insErr;
+    }
 
     // Also update signed-in user's saved delivery address for faster next checkout
     if (req.user && req.user.sub) {
@@ -299,14 +413,21 @@ router.post("/", orderLimiter, requireAuth, async (req, res) => {
   }
 });
 
-// Authenticated user: list own orders
+// Authenticated user: list own orders (never leaks orders belonging to another user_id)
 router.get("/mine", requireAuth, async (req, res) => {
   try {
-    const safeEmail = String(req.user.email || "").replace(/"/g, "");
+    const uid = Number(req.user.sub);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      return res.status(401).json({ error: "Invalid session" });
+    }
+    const safeEmail = String(req.user.email || "").replace(/["(),\\]/g, "").trim().toLowerCase();
+    const orExpr = safeEmail
+      ? `user_id.eq.${uid},and(user_id.is.null,customer_email.eq."${safeEmail}")`
+      : `user_id.eq.${uid}`;
     const { data, error } = await supabase
       .from("orders")
       .select("*")
-      .or(`user_id.eq.${Number(req.user.sub)},customer_email.eq."${safeEmail}"`)
+      .or(orExpr)
       .order("created_at", { ascending: false })
       .limit(50);
 
@@ -320,6 +441,7 @@ router.get("/mine", requireAuth, async (req, res) => {
 
 // Public: look up an order receipt by order reference (rate-limited; masks PII for non-owners)
 router.get("/track/:orderRef", orderLimiter, optionalAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
   const ref = String(req.params.orderRef || "").trim().toUpperCase();
   if (!/^PCN-[A-Z0-9-]{4,24}$/.test(ref)) return res.status(400).json({ error: "Valid Order ID is required" });
 
@@ -337,8 +459,8 @@ router.get("/track/:orderRef", orderLimiter, optionalAuth, async (req, res) => {
     const isOwnerOrAdmin =
       req.user &&
       (req.user.role === "admin" ||
-        req.user.sub === data.user_id ||
-        (data.customer_email && req.user.email === data.customer_email.toLowerCase()));
+        (data.user_id != null && Number(req.user.sub) === Number(data.user_id)) ||
+        (data.user_id == null && data.customer_email && String(req.user.email || "").toLowerCase() === String(data.customer_email).toLowerCase()));
 
     if (!isOwnerOrAdmin) {
       const first = (serialized.customer.name || "").trim().charAt(0);
@@ -386,12 +508,17 @@ router.patch("/:id/status", requireAdmin, async (req, res) => {
   }
 
   const key = String(req.params.id || "").trim();
+  const isRef = /^PCN-[A-Z0-9-]{4,24}$/i.test(key);
+  const isNumericId = /^\d+$/.test(key) && Number(key) > 0;
+  if (!isRef && !isNumericId) {
+    return res.status(400).json({ error: "Invalid order ID" });
+  }
   const nextStatus = parsed.data.status;
 
   try {
     const query = supabase.from("orders").select("*");
-    const { data: existing, error: findErr } = key.startsWith("PCN-")
-      ? await query.eq("order_ref", key).maybeSingle()
+    const { data: existing, error: findErr } = isRef
+      ? await query.eq("order_ref", key.toUpperCase()).maybeSingle()
       : await query.eq("id", Number(key)).maybeSingle();
 
     if (findErr) throw findErr;
@@ -422,6 +549,8 @@ router.patch("/:id/status", requireAdmin, async (req, res) => {
       patch.payment_status = "paid";
     } else if (nextStatus === "Cancelled" && existing.payment_status === "paid") {
       patch.payment_status = "refunded";
+    } else if (prevCancelled && !nowCancelled && existing.payment_status === "refunded") {
+      patch.payment_status = /delivery|cod|cash/i.test(existing.payment_method || "") ? "pending" : "paid";
     }
 
     const { data: updated, error: updErr } = await supabase

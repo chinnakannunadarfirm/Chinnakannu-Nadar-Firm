@@ -282,7 +282,10 @@ router.put("/:id", requireAdmin, async (req, res) => {
   }
 
   try {
-    const { gst_included, gst_rate, ...dbPatch } = parsed.data;
+    const { id: bodyId, gst_included, gst_rate, ...dbPatch } = parsed.data;
+    if (bodyId && bodyId !== req.params.id) {
+      return res.status(400).json({ error: "Product ID cannot be changed after creation" });
+    }
     const { data: existingRow } = await supabase
       .from("products")
       .select("specs")
@@ -411,10 +414,16 @@ router.patch("/:id/stock", requireAdmin, async (req, res) => {
 // Admin: delete product
 router.delete("/:id", requireAdmin, async (req, res) => {
   try {
-    const { error } = await supabase.from("products").delete().eq("id", req.params.id);
+    const { data, error } = await supabase
+      .from("products")
+      .delete()
+      .eq("id", req.params.id)
+      .select("id")
+      .maybeSingle();
     if (error) throw error;
+    if (!data) return res.status(404).json({ error: "Product not found" });
     invalidateProductCache();
-    return res.json({ ok: true });
+    return res.json({ ok: true, id: data.id });
   } catch (err) {
     console.error("DELETE /api/products error:", err.message);
     return res.status(500).json({ error: "Failed to delete product" });

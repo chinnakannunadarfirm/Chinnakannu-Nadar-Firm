@@ -6,6 +6,7 @@ const rateLimit = require("express-rate-limit");
 const { z } = require("zod");
 const { supabase } = require("./db");
 const { isMailConfigured, sendPasswordResetEmail, sendAdminOtpEmail } = require("./mailer");
+const { invalidateSessionCache } = require("./ssr");
 
 const router = express.Router();
 
@@ -14,9 +15,24 @@ const ADMIN_OTP_COOKIE = "pcnf_admin_2fa";
 const JWT_EXPIRES_IN = "7d";
 const ADMIN_OTP_TTL_SEC = 5 * 60;
 const ADMIN_OTP_COOLDOWN_SEC = 60;
+const ADMIN_OTP_MAX_ATTEMPTS = 5;
 const RESET_CODE_TTL_MS = 15 * 60 * 1000;
 const RESET_COOLDOWN_MS = 60 * 1000;
 const RESET_MAX_ATTEMPTS = 5;
+
+function getJwtSecret(domain = "session") {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) throw new Error("JWT_SECRET environment variable is required");
+  if (domain === "session") return secret;
+  return crypto.createHmac("sha256", secret).update(`pcnf-jwt-domain:${domain}`).digest("hex");
+}
+
+function normalizePhoneDigits(raw) {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
+  return digits;
+}
 
 const adminOtpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -43,16 +59,32 @@ function maskEmail(email) {
   return `${vis}***@${parts[1]}`;
 }
 
-function hashAdminOtp(code, userId, nonce) {
-  return crypto
-    .createHmac("sha256", getJwtSecret())
-    .update(`admin-otp:${userId}:${nonce}:${code}`)
-    .digest("hex");
-}
+async function createAdminOtpChallenge(res, user, code) {
+  const otpTag = `admin2fa:${String(user.email || "").toLowerCase()}`;
+  // Invalidate any prior unused admin OTP challenges for this admin
+  await supabase
+    .from("password_resets")
+    .update({ used: true })
+    .eq("user_id", user.id)
+    .eq("email", otpTag)
+    .eq("used", false);
 
-function setAdminOtpCookie(res, user, code) {
-  const nonce = crypto.randomBytes(16).toString("hex");
-  const otpHash = hashAdminOtp(code, user.id, nonce);
+  const codeHash = await bcrypt.hash(code, 10);
+  const expiresAt = new Date(Date.now() + ADMIN_OTP_TTL_SEC * 1000).toISOString();
+  const { data: row, error } = await supabase
+    .from("password_resets")
+    .insert({
+      user_id: user.id,
+      email: otpTag,
+      code_hash: codeHash,
+      expires_at: expiresAt,
+      attempts: 0,
+      used: false
+    })
+    .select("id")
+    .single();
+  if (error) throw error;
+
   const challenge = jwt.sign(
     {
       purpose: "admin_2fa",
@@ -60,12 +92,11 @@ function setAdminOtpCookie(res, user, code) {
       email: user.email,
       name: user.name || "Admin",
       tv: Number(user.token_version || 0),
-      nonce,
-      otpHash,
+      challengeId: row.id,
       sentAt: Math.floor(Date.now() / 1000)
     },
-    getJwtSecret(),
-    { expiresIn: ADMIN_OTP_TTL_SEC }
+    getJwtSecret("admin_2fa"),
+    { algorithm: "HS256", expiresIn: ADMIN_OTP_TTL_SEC }
   );
   res.cookie(ADMIN_OTP_COOKIE, challenge, {
     httpOnly: true,
@@ -81,12 +112,6 @@ function clearAdminOtpCookie(res) {
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production"
   });
-}
-
-function getJwtSecret() {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) throw new Error("JWT_SECRET environment variable is required");
-  return secret;
 }
 
 const authLimiter = rateLimit({
@@ -111,7 +136,11 @@ const signupSchema = z
   .object({
     name: z.string().trim().min(2, "Name must be at least 2 characters").max(120),
     email: z.string().trim().email("Valid email is required").toLowerCase(),
-    phone: z.string().trim().min(8).max(20).optional(),
+    phone: z
+      .string()
+      .trim()
+      .refine((v) => !v || /^(\+?91[\s-]?)?[6-9]\d{9}$/.test(v.replace(/\s+/g, "")), "Enter a valid 10-digit Indian mobile number")
+      .optional(),
     password: strongPassword
   })
   .strict();
@@ -126,10 +155,18 @@ const loginSchema = z
 const updateProfileSchema = z
   .object({
     name: z.string().trim().min(2, "Name must be at least 2 characters").max(120),
-    phone: z.string().trim().min(8, "Valid phone number is required").max(20),
+    phone: z
+      .string()
+      .trim()
+      .refine((v) => /^(\+?91[\s-]?)?[6-9]\d{9}$/.test(v.replace(/\s+/g, "")), "Enter a valid 10-digit Indian mobile number"),
     address: z.string().trim().max(400).optional().default(""),
-    city: z.string().trim().max(80).optional().default("Thoothukudi"),
-    pin: z.string().trim().max(12).optional().default("628002")
+    city: z.string().trim().max(80).optional().default(""),
+    pin: z
+      .string()
+      .trim()
+      .refine((v) => !v || /^[1-9]\d{5}$/.test(v), "Enter a valid 6-digit Indian pincode")
+      .optional()
+      .default("")
   })
   .strict();
 
@@ -142,9 +179,9 @@ const changePasswordSchema = z
 
 function setAuthCookie(res, user) {
   const token = jwt.sign(
-    { sub: user.id, email: user.email, role: user.role, tv: Number(user.token_version || 0) },
-    getJwtSecret(),
-    { expiresIn: JWT_EXPIRES_IN }
+    { purpose: "session", sub: user.id, email: user.email, role: user.role, tv: Number(user.token_version || 0) },
+    getJwtSecret("session"),
+    { algorithm: "HS256", expiresIn: JWT_EXPIRES_IN }
   );
 
   res.cookie(COOKIE_NAME, token, {
@@ -156,14 +193,17 @@ function setAuthCookie(res, user) {
 }
 
 async function verifySessionToken(token) {
-  const decoded = jwt.verify(token, getJwtSecret());
+  const decoded = jwt.verify(token, getJwtSecret("session"), { algorithms: ["HS256"] });
+  if (!decoded || decoded.purpose !== "session" || typeof decoded.tv !== "number" || !decoded.sub) {
+    return null;
+  }
   const { data: user, error } = await supabase
     .from("users")
     .select("id, email, role, token_version")
     .eq("id", decoded.sub)
     .maybeSingle();
   if (error || !user) return null;
-  if (typeof decoded.tv === "number" && Number(user.token_version || 0) !== decoded.tv) {
+  if (Number(user.token_version || 0) !== decoded.tv) {
     return null;
   }
   return { sub: user.id, email: user.email, role: user.role, tv: Number(user.token_version || 0) };
@@ -180,6 +220,7 @@ async function optionalAuth(req, _res, next) {
 }
 
 async function requireAuth(req, res, next) {
+  res.setHeader("Cache-Control", "private, no-store");
   const token = req.cookies && req.cookies[COOKIE_NAME];
   if (!token) return res.status(401).json({ error: "Authentication required" });
 
@@ -244,8 +285,14 @@ router.post("/signup", authLimiter, async (req, res) => {
       .select(USER_FIELDS)
       .single();
 
-    if (insertErr) throw insertErr;
+    if (insertErr) {
+      if (insertErr.code === "23505") {
+        return res.status(409).json({ error: "An account with this email already exists" });
+      }
+      throw insertErr;
+    }
 
+    res.setHeader("Cache-Control", "private, no-store");
     setAuthCookie(res, user);
     return res.status(201).json({ user });
   } catch (err) {
@@ -255,6 +302,7 @@ router.post("/signup", authLimiter, async (req, res) => {
 });
 
 router.post("/login", authLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0].message });
@@ -264,18 +312,36 @@ router.post("/login", authLimiter, async (req, res) => {
   const password = parsed.data.password;
 
   try {
-    let query = supabase
-      .from("users")
-      .select(`${USER_FIELDS}, password_hash, token_version`);
+    let user = null;
     if (identifier.includes("@")) {
-      query = query.eq("email", identifier.toLowerCase());
+      const { data, error } = await supabase
+        .from("users")
+        .select(`${USER_FIELDS}, password_hash, token_version`)
+        .eq("email", identifier.toLowerCase())
+        .maybeSingle();
+      if (error) throw error;
+      if (data && (await bcrypt.compare(password, data.password_hash))) {
+        user = data;
+      }
     } else {
-      query = query.eq("phone", identifier);
+      const targetDigits = normalizePhoneDigits(identifier);
+      const { data: candidates, error } = await supabase
+        .from("users")
+        .select(`${USER_FIELDS}, password_hash, token_version`)
+        .limit(500);
+      if (error) throw error;
+      const matches = (candidates || []).filter(
+        (u) => u.phone && (u.phone === identifier || (targetDigits.length >= 8 && normalizePhoneDigits(u.phone) === targetDigits))
+      );
+      for (const cand of matches) {
+        if (await bcrypt.compare(password, cand.password_hash)) {
+          user = cand;
+          break;
+        }
+      }
     }
-    const { data: user, error } = await query.maybeSingle();
 
-    if (error) throw error;
-    if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+    if (!user) {
       console.warn(`[SECURITY] Failed login attempt for ${identifier} from ${req.ip}`);
       return res.status(401).json({ error: "Invalid email/phone or password." });
     }
@@ -294,7 +360,7 @@ router.post("/login", authLimiter, async (req, res) => {
         code: otpCode,
         ip: req.ip
       });
-      setAdminOtpCookie(res, user, otpCode);
+      await createAdminOtpChallenge(res, user, otpCode);
       console.info(`[SECURITY] Admin Step-1 password verified; email OTP sent to ${user.email} from ${req.ip}`);
       return res.json({
         requiresOtp: true,
@@ -313,6 +379,7 @@ router.post("/login", authLimiter, async (req, res) => {
 });
 
 router.post("/admin-verify-otp", adminOtpLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
   const parsed = adminVerifyOtpSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0].message });
@@ -325,25 +392,76 @@ router.post("/admin-verify-otp", adminOtpLimiter, async (req, res) => {
 
   let challenge;
   try {
-    challenge = jwt.verify(token, getJwtSecret());
+    challenge = jwt.verify(token, getJwtSecret("admin_2fa"), { algorithms: ["HS256"] });
   } catch (_) {
     clearAdminOtpCookie(res);
     return res.status(401).json({ error: "Verification code expired. Please sign in again to request a new code." });
   }
 
-  if (!challenge || challenge.purpose !== "admin_2fa" || !challenge.sub || !challenge.otpHash || !challenge.nonce) {
+  if (!challenge || challenge.purpose !== "admin_2fa" || !challenge.sub || !challenge.challengeId) {
     clearAdminOtpCookie(res);
     return res.status(401).json({ error: "Invalid verification session. Please sign in again." });
   }
 
   try {
-    const expectedBuf = Buffer.from(challenge.otpHash, "hex");
-    const actualBuf = Buffer.from(hashAdminOtp(parsed.data.code, challenge.sub, challenge.nonce), "hex");
-    const matched = expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+    const otpTag = `admin2fa:${String(challenge.email || "").toLowerCase()}`;
+    const { data: row, error: rowErr } = await supabase
+      .from("password_resets")
+      .select("*")
+      .eq("id", challenge.challengeId)
+      .eq("user_id", challenge.sub)
+      .eq("email", otpTag)
+      .maybeSingle();
 
+    if (rowErr) throw rowErr;
+    if (!row || row.used) {
+      clearAdminOtpCookie(res);
+      return res.status(401).json({ error: "This verification code has already been used or expired. Please sign in again." });
+    }
+    if (new Date(row.expires_at).getTime() < Date.now()) {
+      await supabase.from("password_resets").update({ used: true }).eq("id", row.id);
+      clearAdminOtpCookie(res);
+      return res.status(401).json({ error: "Verification code expired. Please sign in again to request a new code." });
+    }
+    if ((row.attempts || 0) >= ADMIN_OTP_MAX_ATTEMPTS) {
+      await supabase.from("password_resets").update({ used: true }).eq("id", row.id);
+      clearAdminOtpCookie(res);
+      return res.status(429).json({ error: "Too many incorrect verification attempts. Please sign in again for a new code." });
+    }
+
+    const matched = await bcrypt.compare(parsed.data.code, row.code_hash);
     if (!matched) {
-      console.warn(`[SECURITY] Invalid admin 2FA OTP attempt for ${challenge.email} from ${req.ip}`);
-      return res.status(400).json({ error: "Incorrect verification code. Please check your email and try again." });
+      const nextAttempts = (row.attempts || 0) + 1;
+      const exhausted = nextAttempts >= ADMIN_OTP_MAX_ATTEMPTS;
+      await supabase
+        .from("password_resets")
+        .update({ attempts: nextAttempts, used: exhausted })
+        .eq("id", row.id);
+      console.warn(`[SECURITY] Invalid admin 2FA OTP attempt (${nextAttempts}/${ADMIN_OTP_MAX_ATTEMPTS}) for ${challenge.email} from ${req.ip}`);
+      if (exhausted) {
+        clearAdminOtpCookie(res);
+        return res.status(429).json({ error: "Too many incorrect verification attempts. Please sign in again for a new code." });
+      }
+      const left = ADMIN_OTP_MAX_ATTEMPTS - nextAttempts;
+      return res.status(400).json({
+        error: `Incorrect verification code. ${left} ${left === 1 ? "attempt" : "attempts"} remaining.`
+      });
+    }
+
+    // Atomically consume single-use OTP challenge so replay is impossible
+    const { data: consumed, error: consumeErr } = await supabase
+      .from("password_resets")
+      .update({ used: true })
+      .eq("id", row.id)
+      .eq("used", false)
+      .gt("expires_at", new Date().toISOString())
+      .select("id")
+      .maybeSingle();
+
+    if (consumeErr) throw consumeErr;
+    if (!consumed) {
+      clearAdminOtpCookie(res);
+      return res.status(401).json({ error: "This verification code has already been used. Please sign in again." });
     }
 
     const { data: user, error } = await supabase
@@ -370,6 +488,7 @@ router.post("/admin-verify-otp", adminOtpLimiter, async (req, res) => {
 });
 
 router.post("/admin-resend-otp", adminOtpLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
   const token = req.cookies && req.cookies[ADMIN_OTP_COOKIE];
   if (!token) {
     return res.status(401).json({ error: "Verification session expired. Please sign in again." });
@@ -377,7 +496,7 @@ router.post("/admin-resend-otp", adminOtpLimiter, async (req, res) => {
 
   let challenge;
   try {
-    challenge = jwt.verify(token, getJwtSecret());
+    challenge = jwt.verify(token, getJwtSecret("admin_2fa"), { algorithms: ["HS256"] });
   } catch (_) {
     clearAdminOtpCookie(res);
     return res.status(401).json({ error: "Verification session expired. Please sign in again." });
@@ -415,7 +534,7 @@ router.post("/admin-resend-otp", adminOtpLimiter, async (req, res) => {
       code: otpCode,
       ip: req.ip
     });
-    setAdminOtpCookie(res, user, otpCode);
+    await createAdminOtpChallenge(res, user, otpCode);
     console.info(`[SECURITY] Admin 2FA OTP resent to ${user.email} from ${req.ip}`);
     return res.json({
       ok: true,
@@ -428,7 +547,11 @@ router.post("/admin-resend-otp", adminOtpLimiter, async (req, res) => {
   }
 });
 
-router.post("/logout", (_req, res) => {
+router.post("/logout", (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  if (req.cookies && req.cookies[COOKIE_NAME]) {
+    invalidateSessionCache(req.cookies[COOKIE_NAME]);
+  }
   res.clearCookie(COOKIE_NAME, {
     httpOnly: true,
     sameSite: "lax",
@@ -470,6 +593,7 @@ router.put("/me", requireAuth, async (req, res) => {
       .single();
 
     if (error) throw error;
+    invalidateSessionCache(null, req.user.sub);
     return res.json({ user });
   } catch (err) {
     console.error("PUT /me error:", err.message);
@@ -507,6 +631,7 @@ router.post("/change-password", requireAuth, authLimiter, async (req, res) => {
       .eq("id", user.id);
 
     if (updErr) throw updErr;
+    invalidateSessionCache(null, user.id);
     // Rotate current session cookie with new token_version (immediately revoking all prior sessions)
     setAuthCookie(res, { id: user.id, email: user.email, role: user.role, token_version: nextVersion });
     console.info(`[SECURITY] Password changed & sessions rotated for user ${user.id}`);
@@ -627,15 +752,12 @@ router.post("/forgot-password", resetLimiter, async (req, res) => {
     if (recent) {
       const elapsed = Date.now() - new Date(recent.created_at).getTime();
       if (elapsed < RESET_COOLDOWN_MS) {
-        const waitSec = Math.ceil((RESET_COOLDOWN_MS - elapsed) / 1000);
-        return res.status(429).json({
-          error: `Please wait ${waitSec} seconds before requesting another verification code.`,
-          retryAfter: waitSec
-        });
+        // Return identical generic 200 OK to avoid leaking whether an email is registered
+        return res.json({ ok: true, message: genericOk, expiresInMinutes: 15 });
       }
     }
 
-    await supabase.from("password_resets").update({ used: true }).eq("user_id", user.id).eq("used", false);
+    await supabase.from("password_resets").update({ used: true }).eq("user_id", user.id).eq("email", user.email).eq("used", false);
 
     const code = String(crypto.randomInt(100000, 1000000));
     const codeHash = await bcrypt.hash(code, 10);
@@ -668,6 +790,7 @@ router.post("/forgot-password", resetLimiter, async (req, res) => {
 });
 
 router.post("/verify-reset-code", resetLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
   const parsed = verifyResetCodeSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0].message });
@@ -681,8 +804,8 @@ router.post("/verify-reset-code", resetLimiter, async (req, res) => {
 
     const resetToken = jwt.sign(
       { purpose: "password_reset", sub: check.row.user_id, resetId: check.row.id, email: check.row.email },
-      getJwtSecret(),
-      { expiresIn: "10m" }
+      getJwtSecret("password_reset"),
+      { algorithm: "HS256", expiresIn: "10m" }
     );
     return res.json({ ok: true, resetToken });
   } catch (err) {
@@ -692,6 +815,7 @@ router.post("/verify-reset-code", resetLimiter, async (req, res) => {
 });
 
 router.post("/reset-password", resetLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
   const parsed = resetPasswordSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0].message });
@@ -706,7 +830,7 @@ router.post("/reset-password", resetLimiter, async (req, res) => {
     if (resetToken) {
       let decoded;
       try {
-        decoded = jwt.verify(resetToken, getJwtSecret());
+        decoded = jwt.verify(resetToken, getJwtSecret("password_reset"), { algorithms: ["HS256"] });
       } catch (_) {
         return res.status(400).json({ error: "Reset session expired. Please verify your email code again." });
       }
@@ -757,6 +881,7 @@ router.post("/reset-password", resetLimiter, async (req, res) => {
 
     if (updErr) throw updErr;
 
+    invalidateSessionCache(null, userId);
     res.clearCookie(COOKIE_NAME, {
       httpOnly: true,
       sameSite: "lax",
