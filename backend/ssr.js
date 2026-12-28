@@ -948,6 +948,13 @@ function renderSsrFooter(year) {
   return `<footer class="site-footer on-dark" data-ssr-chrome="1"><div class="container wide"><div class="footer-top"><div class="footer-brand"><a class="brand" href="index.html"><span class="brand-text"><span class="brand-name">P Chinnakannu Nadar</span><span class="brand-sub">Firm . Since 1947</span></span></a><p>A Thoothukudi institution since 1947. Home of the Sleepwell Gallery and Godrej Interio, furnishing homes with quiet confidence for over seven decades.</p></div><div class="footer-col"><h4>Explore</h4><ul>${exploreLinks}</ul></div><div class="footer-col"><h4>Collections</h4><ul>${catLinks}</ul></div><div class="footer-col"><h4>Visit the Showroom</h4><address>274, WGC Road, Shanmugapuram<br>Thoothukudi 628002<br>Tamil Nadu, India</address><ul class="mt-1"><li><a href="tel:+918248893174">+91 82488 93174</a></li><li><a href="tel:+918220445548">+91 82204 45548</a></li></ul></div></div></div><div class="footer-word" aria-hidden="true">Since 1947</div><div class="container wide"><div class="footer-bottom"><span>&copy; ${year} P Chinnakannu Nadar Firm. All rights reserved.</span><nav aria-label="Legal"><a href="privacy.html">Privacy Policy</a><a href="terms.html">Terms of Use</a><a href="index.html#faq">FAQ</a></nav></div></div></footer>`;
 }
 
+const DEFAULT_SITE_ORIGIN = "https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app";
+
+function rewriteSiteOrigin(text, siteBase) {
+  if (!siteBase || siteBase === DEFAULT_SITE_ORIGIN) return text;
+  return String(text || "").split(DEFAULT_SITE_ORIGIN).join(siteBase);
+}
+
 async function renderPage(req, res, fileName) {
   try {
     let html = readTemplate(fileName);
@@ -958,6 +965,7 @@ async function renderPage(req, res, fileName) {
       resolveSessionUser(req)
     ]);
     const siteBase = resolveSiteBase(req);
+    html = rewriteSiteOrigin(html, siteBase);
     const canonicalUrl = buildCanonicalUrl(req, fileName, products);
     const ogImageUrl = `${siteBase}/assets/img/og-share.jpg?v=2`;
     let extraCrumb = null;
@@ -1201,11 +1209,27 @@ function renderDynamicSitemap(req, res) {
   return res.status(200).send(xml);
 }
 
+function renderDynamicTextAsset(req, res, fileName) {
+  try {
+    const raw = readTemplate(fileName);
+    const siteBase = resolveSiteBase(req);
+    const body = rewriteSiteOrigin(raw, siteBase);
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400");
+    return res.status(200).send(body);
+  } catch (_) {
+    return res.status(404).send("Not Found");
+  }
+}
+
 function ssrMiddleware(req, res, next) {
   if (req.method !== "GET") return next();
   const cleanPath = req.path.replace(/\/+$/, "") || "/";
   if (cleanPath === "/sitemap.xml") {
     return renderDynamicSitemap(req, res);
+  }
+  if (cleanPath === "/robots.txt" || cleanPath === "/llms.txt" || cleanPath === "/llms-full.txt") {
+    return renderDynamicTextAsset(req, res, cleanPath.slice(1));
   }
   if (LEGACY_REDIRECTS[cleanPath.toLowerCase()]) {
     return res.redirect(301, LEGACY_REDIRECTS[cleanPath.toLowerCase()]);

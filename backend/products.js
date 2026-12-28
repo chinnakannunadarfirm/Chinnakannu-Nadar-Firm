@@ -11,13 +11,8 @@ const { invalidateProductCache, getLiveProducts } = require("./ssr");
 
 const router = express.Router();
 
-let UPLOAD_DIR = path.join(__dirname, "..", "assets", "img", "uploads");
-try {
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-} catch (_) {
-  UPLOAD_DIR = path.join(require("os").tmpdir(), "pcnf-uploads");
-  try { fs.mkdirSync(UPLOAD_DIR, { recursive: true }); } catch (__) {}
-}
+const STORAGE_BUCKET = String(process.env.SUPABASE_STORAGE_BUCKET || "product-images").trim() || "product-images";
+let bucketEnsured = false;
 
 const ALLOWED_IMAGE_MIMES = {
   "image/jpeg": ".jpg",
@@ -25,34 +20,48 @@ const ALLOWED_IMAGE_MIMES = {
   "image/webp": ".webp"
 };
 
-function detectImageTypeFromSignature(filePath) {
-  let fd;
-  try {
-    fd = fs.openSync(filePath, "r");
-    const buf = Buffer.alloc(12);
-    const bytesRead = fs.readSync(fd, buf, 0, 12, 0);
-    if (bytesRead < 12) return null;
-    // JPEG: FF D8 FF
-    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
-    // PNG: 89 50 4E 47 0D 0A 1A 0A
-    if (
-      buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
-      buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
-    ) {
-      return "image/png";
-    }
-    // WEBP: RIFF....WEBP
-    if (buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") {
-      return "image/webp";
-    }
-    return null;
-  } catch (_) {
-    return null;
-  } finally {
-    if (fd !== undefined) {
-      try { fs.closeSync(fd); } catch (_) {}
-    }
+function detectImageTypeFromBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+    buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  ) {
+    return "image/png";
   }
+  // WEBP: RIFF....WEBP
+  if (buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") {
+    return "image/webp";
+  }
+  return null;
+}
+
+async function ensureStorageBucket() {
+  if (bucketEnsured || !supabase.storage) return;
+  const { data, error } = await supabase.storage.getBucket(STORAGE_BUCKET);
+  if (!error && data) {
+    bucketEnsured = true;
+    return;
+  }
+  const { error: createErr } = await supabase.storage.createBucket(STORAGE_BUCKET, {
+    public: true,
+    fileSizeLimit: 5 * 1024 * 1024,
+    allowedMimeTypes: Object.keys(ALLOWED_IMAGE_MIMES)
+  });
+  if (createErr && !/already exists/i.test(String(createErr.message || ""))) {
+    throw createErr;
+  }
+  bucketEnsured = true;
+}
+
+function extractStoragePathFromUrl(imageUrl) {
+  const marker = `/storage/v1/object/public/${STORAGE_BUCKET}/`;
+  const idx = String(imageUrl || "").indexOf(marker);
+  if (idx === -1) return null;
+  const rel = String(imageUrl).slice(idx + marker.length).split("?")[0].trim();
+  return rel && !rel.includes("..") ? decodeURIComponent(rel) : null;
 }
 
 const uploadLimiter = rateLimit({
@@ -63,17 +72,8 @@ const uploadLimiter = rateLimit({
   message: { error: "Too many file upload requests. Please wait a few minutes." }
 });
 
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-  filename: (_req, file, cb) => {
-    const ext = ALLOWED_IMAGE_MIMES[file.mimetype] || ".bin";
-    const randomName = `${Date.now()}-${crypto.randomBytes(16).toString("hex")}${ext}`;
-    cb(null, randomName);
-  }
-});
-
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, cb) => {
     if (file.mimetype && Object.prototype.hasOwnProperty.call(ALLOWED_IMAGE_MIMES, file.mimetype)) {
@@ -83,25 +83,62 @@ const upload = multer({
   }
 });
 
-// Admin: upload product image (validates magic bytes, size limit, and random server filename)
+// Admin: upload product image to Supabase Storage (magic-byte validated, 1-year CDN cache, local offline fallback)
 router.post("/upload", requireAdmin, uploadLimiter, (req, res) => {
-  upload.single("image")(req, res, (err) => {
+  upload.single("image")(req, res, async (err) => {
     if (err) {
       if (err.code === "LIMIT_FILE_SIZE") {
         return res.status(400).json({ error: "Image must be 5 MB or smaller" });
       }
       return res.status(400).json({ error: err.message || "Invalid image upload" });
     }
-    if (!req.file) return res.status(400).json({ error: "No image file provided" });
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ error: "No image file provided" });
+    }
 
-    const detected = detectImageTypeFromSignature(req.file.path);
+    const detected = detectImageTypeFromBuffer(req.file.buffer);
     if (!detected || detected !== req.file.mimetype) {
-      try { fs.unlinkSync(req.file.path); } catch (_) {}
       console.warn(`[SECURITY] Rejected spoofed image upload (${req.file.mimetype}) from ${req.ip}`);
       return res.status(400).json({ error: "File content does not match a valid JPEG, PNG, or WebP image" });
     }
 
-    return res.json({ url: `assets/img/uploads/${req.file.filename}` });
+    const ext = ALLOWED_IMAGE_MIMES[detected];
+    const fileName = `${Date.now()}-${crypto.randomBytes(16).toString("hex")}${ext}`;
+    const objectPath = `products/${fileName}`;
+
+    try {
+      if (supabase.storage) {
+        await ensureStorageBucket();
+        const { error: upErr } = await supabase.storage
+          .from(STORAGE_BUCKET)
+          .upload(objectPath, req.file.buffer, {
+            contentType: detected,
+            cacheControl: "31536000",
+            upsert: false
+          });
+        if (upErr) throw upErr;
+        const { data: pub } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(objectPath);
+        if (!pub || !pub.publicUrl) throw new Error("Unable to resolve public image URL");
+        return res.json({ url: pub.publicUrl, storage: "supabase" });
+      }
+      throw new Error("Supabase Storage client unavailable");
+    } catch (storageErr) {
+      console.error("Supabase Storage upload error:", storageErr.message);
+      // Allow local disk fallback ONLY outside Vercel serverless
+      if (!process.env.VERCEL) {
+        try {
+          const localDir = path.join(__dirname, "..", "assets", "img", "uploads");
+          fs.mkdirSync(localDir, { recursive: true });
+          fs.writeFileSync(path.join(localDir, fileName), req.file.buffer);
+          return res.json({ url: `assets/img/uploads/${fileName}`, storage: "local" });
+        } catch (fsErr) {
+          console.error("Local upload fallback error:", fsErr.message);
+        }
+      }
+      return res.status(503).json({
+        error: "Unable to upload image to Supabase Storage right now. Please try again."
+      });
+    }
   });
 });
 
@@ -411,17 +448,21 @@ router.patch("/:id/stock", requireAdmin, async (req, res) => {
   }
 });
 
-// Admin: delete product
+// Admin: delete product (also removes uploaded image from Supabase Storage to save free-tier space)
 router.delete("/:id", requireAdmin, async (req, res) => {
   try {
     const { data, error } = await supabase
       .from("products")
       .delete()
       .eq("id", req.params.id)
-      .select("id")
+      .select("id, image")
       .maybeSingle();
     if (error) throw error;
     if (!data) return res.status(404).json({ error: "Product not found" });
+    const storagePath = extractStoragePathFromUrl(data.image);
+    if (storagePath && supabase.storage) {
+      supabase.storage.from(STORAGE_BUCKET).remove([storagePath]).catch(() => {});
+    }
     invalidateProductCache();
     return res.json({ ok: true, id: data.id });
   } catch (err) {

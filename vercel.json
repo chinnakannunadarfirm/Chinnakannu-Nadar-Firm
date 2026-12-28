@@ -4,7 +4,7 @@
   "regions": ["bom1"],
   "functions": {
     "api/index.js": {
-      "includeFiles": "{*.html,assets/js/data.js,backend/**}"
+      "includeFiles": "{*.html,robots.txt,llms.txt,llms-full.txt,assets/js/data.js,backend/**}"
     }
   },
   "redirects": [
@@ -41,6 +41,9 @@
     { "source": "/terms", "destination": "/api/index.js" },
     { "source": "/terms.html", "destination": "/api/index.js" },
     { "source": "/sitemap.xml", "destination": "/api/index.js" },
+    { "source": "/robots.txt", "destination": "/api/index.js" },
+    { "source": "/llms.txt", "destination": "/api/index.js" },
+    { "source": "/llms-full.txt", "destination": "/api/index.js" },
     { "source": "/backend/(.*)", "destination": "/api/index.js" },
     { "source": "/db/(.*)", "destination": "/api/index.js" },
     { "source": "/package.json", "destination": "/api/index.js" }
