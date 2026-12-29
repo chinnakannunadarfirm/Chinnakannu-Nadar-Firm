@@ -809,33 +809,39 @@
           </form>
           <form data-reset-form hidden novalidate>
             <div class="form-grid">
-              <p class="auth-note full">Enter the 6-digit code sent to <strong data-rs-email-label></strong> and choose a new password.</p>
+              <div class="auth-recipient-bar full">
+                <div>
+                  <span class="auth-recipient-kicker">Verification code sent to</span>
+                  <strong data-rs-email-label></strong>
+                </div>
+                <button type="button" class="auth-text-link" data-open-forgot>Change</button>
+              </div>
               <div class="field full">
-                <label for="rs-code">6-Digit Email Verification Code</label>
-                <input id="rs-code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" class="otp-input" required>
+                <label for="rs-code">6-Digit Verification Code</label>
+                <input id="rs-code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="------" class="otp-input" required>
                 <span class="bar"></span><span class="error"></span>
               </div>
               <div class="field full">
-                <label for="rs-pass">New password</label>
+                <label for="rs-pass">New Password</label>
                 <div class="pw-wrap">
-                  <input id="rs-pass" name="password" type="password" autocomplete="new-password" placeholder="Min. 8 chars with A-Z, a-z, 0-9 &amp; symbol" data-pw-strong required>
+                  <input id="rs-pass" name="password" type="password" autocomplete="new-password" placeholder="Min. 8 chars (A-Z, a-z, 0-9 &amp; symbol)" data-pw-strong required>
                   <button type="button" class="pw-toggle" data-pw-toggle="rs-pass" aria-label="Show password" aria-pressed="false">${ICON.eye}</button>
                 </div>
                 <span class="bar"></span>
                 <div class="pw-meter" data-rs-pw-meter data-score="0" aria-live="polite">
                   <div class="pw-bars"><i></i><i></i><i></i><i></i></div>
-                  <div class="pw-head"><span>Password strength</span><strong data-pw-label>Required</strong></div>
+                  <div class="pw-head"><span>Strength</span><strong data-pw-label>Required</strong></div>
                   <div class="pw-rules">
-                    <span data-pw-rule="len">8+ characters</span>
-                    <span data-pw-rule="case">Upper &amp; lowercase</span>
-                    <span data-pw-rule="num">Number (0-9)</span>
-                    <span data-pw-rule="sym">Special symbol</span>
+                    <span data-pw-rule="len">8+ chars</span>
+                    <span data-pw-rule="case">Aa</span>
+                    <span data-pw-rule="num">0-9</span>
+                    <span data-pw-rule="sym">Symbol</span>
                   </div>
                 </div>
                 <span class="error"></span>
               </div>
               <div class="field full">
-                <label for="rs-pass-confirm">Confirm new password</label>
+                <label for="rs-pass-confirm">Confirm New Password</label>
                 <div class="pw-wrap">
                   <input id="rs-pass-confirm" name="confirmPassword" type="password" autocomplete="new-password" placeholder="Re-enter your new password" data-pw-match="rs-pass" required>
                   <button type="button" class="pw-toggle" data-pw-toggle="rs-pass-confirm" aria-label="Show password" aria-pressed="false">${ICON.eye}</button>
@@ -845,7 +851,7 @@
               <div class="full"><button class="btn solid block" type="submit" data-rs-submit>Verify &amp; Reset Password ${ICON.arrow}</button></div>
               <div class="full auth-foot-links">
                 <button type="button" class="auth-text-link" data-rs-resend>Resend code</button>
-                <button type="button" class="auth-text-link" data-open-forgot>Change email</button>
+                <button type="button" class="auth-text-link" data-auth-tab="login">Back to Log In</button>
               </div>
             </div>
           </form>
@@ -863,12 +869,12 @@
                 <span class="bar"></span>
                 <div class="pw-meter" data-pw-meter data-score="0" aria-live="polite">
                   <div class="pw-bars"><i></i><i></i><i></i><i></i></div>
-                  <div class="pw-head"><span>Password strength</span><strong data-pw-label>Required</strong></div>
+                  <div class="pw-head"><span>Strength</span><strong data-pw-label>Required</strong></div>
                   <div class="pw-rules">
-                    <span data-pw-rule="len">8+ characters</span>
-                    <span data-pw-rule="case">Upper &amp; lowercase</span>
-                    <span data-pw-rule="num">Number (0-9)</span>
-                    <span data-pw-rule="sym">Special symbol</span>
+                    <span data-pw-rule="len">8+ chars</span>
+                    <span data-pw-rule="case">Aa</span>
+                    <span data-pw-rule="num">0-9</span>
+                    <span data-pw-rule="sym">Symbol</span>
                   </div>
                 </div>
                 <span class="error"></span>
@@ -2442,15 +2448,18 @@
           setAuthError(data.error || fallback);
           return false;
         }
+        const wasOnReset = resetForm && !resetForm.hidden;
         resetEmail = email;
         const emailLabel = $("[data-rs-email-label]");
         if (emailLabel) emailLabel.textContent = email;
         setAuthTab("reset");
-        setAuthInfo(
-          data.devConsole
-            ? "Verification code generated (check server console in local development mode). Enter the 6-digit code below."
-            : (data.message || "A 6-digit verification code has been sent to your email.")
-        );
+        if (data.devConsole) {
+          setAuthInfo("Verification code generated in local dev console. Enter the 6-digit code below.");
+        } else if (wasOnReset) {
+          setAuthInfo("A fresh 6-digit verification code has been sent to your inbox.");
+        } else {
+          setAuthInfo("");
+        }
         startResendCooldown(60);
         if (rsCode) rsCode.focus();
         return true;
