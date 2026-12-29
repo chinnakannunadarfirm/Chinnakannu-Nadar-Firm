@@ -14,7 +14,7 @@
   <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Manrope:wght@400;500;600;700&display=swap">
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
-  <link rel="stylesheet" href="assets/css/style.css?v=87">
+  <link rel="stylesheet" href="assets/css/style.css?v=88">
   <link rel="stylesheet" href="assets/css/admin.css?v=71">
 </head>
 <body class="admin-body" data-page="admin">
@@ -315,7 +315,7 @@
             <input type="file" id="prodImageFile" accept="image/*">
             <input type="hidden" id="prodImage">
             <div id="prodImagePreviewWrap" class="admin-img-preview" hidden>
-              <img id="prodImagePreview" src="" alt="Product preview" width="320" height="240">
+              <img id="prodImagePreview" src="" alt="Product preview" width="320" height="240" loading="lazy" decoding="async">
             </div>
           </div>
           <div class="admin-field">
@@ -484,7 +484,7 @@
 
   <div id="adminToast" class="admin-toast" role="status" aria-live="polite"></div>
 
-  <script src="assets/js/data.js?v=80" defer></script>
+  <script src="assets/js/data.js?v=81" defer></script>
   <script src="assets/js/admin.js?v=79" defer></script>
 </body>
 </html>

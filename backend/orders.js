@@ -11,7 +11,48 @@ const router = express.Router();
 
 const ORDER_STATUSES = ["Confirmed", "Packed", "Out for Delivery", "Delivered", "Cancelled"];
 const VALID_PAYMENT_RE =
-  /^(?:Pay on Delivery|UPI(?:\s*\([^)]{3,60}\))?|Card(?:\s+ending in\s+\d{4})?|Net Banking(?:\s*\([^)]{2,50}\))?)$/i;
+  /^(?:Pay on Delivery|Razorpay(?:\s*\([^)]{2,50}\))?|UPI(?:\s*\([^)]{3,60}\))?|Card(?:\s+ending in\s+\d{4})?|Net Banking(?:\s*\([^)]{2,50}\))?)$/i;
+
+function isRazorpayConfigured() {
+  return Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
+}
+
+async function razorpayRequest(apiPath, method = "GET", body = null) {
+  const keyId = process.env.RAZORPAY_KEY_ID;
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (!keyId || !keySecret) {
+    throw new Error("Razorpay credentials are not configured on the server.");
+  }
+  const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+  const res = await fetch(`https://api.razorpay.com/v1${apiPath}`, {
+    method,
+    headers: {
+      Authorization: `Basic ${auth}`,
+      "Content-Type": "application/json"
+    },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = (data && data.error && data.error.description) || `Razorpay API error (${res.status})`;
+    const err = new Error(msg);
+    err.statusCode = res.status;
+    throw err;
+  }
+  return data;
+}
+
+function verifyRazorpaySignature(orderId, paymentId, signature) {
+  const secret = process.env.RAZORPAY_KEY_SECRET;
+  if (!secret || !orderId || !paymentId || !signature) return false;
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(`${orderId}|${paymentId}`)
+    .digest("hex");
+  const expBuf = Buffer.from(expected, "utf8");
+  const sigBuf = Buffer.from(String(signature).trim(), "utf8");
+  return expBuf.length === sigBuf.length && crypto.timingSafeEqual(expBuf, sigBuf);
+}
 
 function extractGstConfig(p) {
   const gstIncluded =
@@ -106,6 +147,8 @@ function serializeOrder(row) {
       notes: row.notes || "",
       payment: row.payment_method || "Pay on Delivery"
     },
+    razorpayOrderId: row.razorpay_order_id || null,
+    razorpayPaymentId: row.razorpay_payment_id || null,
     at: row.created_at,
     updatedAt: row.updated_at || row.created_at
   };
@@ -158,6 +201,14 @@ const createOrderSchema = z
   })
   .strict();
 
+const razorpayVerifySchema = createOrderSchema
+  .extend({
+    razorpay_order_id: z.string().trim().min(6, "Missing Razorpay order ID").max(120),
+    razorpay_payment_id: z.string().trim().min(6, "Missing Razorpay payment ID").max(120),
+    razorpay_signature: z.string().trim().regex(/^[a-f0-9]{64}$/i, "Invalid Razorpay payment signature")
+  })
+  .strict();
+
 const statusSchema = z
   .object({
     status: z.enum(ORDER_STATUSES),
@@ -177,6 +228,339 @@ function resolveVariantPrice(product, sizeLabel) {
   }
   return Number(product.price) || 0;
 }
+
+async function resolveAndValidateOrderCart(items, coupon, { isCodPayment }) {
+  const ids = [...new Set(items.map((x) => x.id))];
+  const { data: dbProducts, error: prodErr } = await supabase
+    .from("products")
+    .select("*")
+    .in("id", ids);
+
+  if (prodErr) throw prodErr;
+  const prodMap = new Map((dbProducts || []).map((p) => [p.id, p]));
+
+  const neededById = new Map();
+  const resolvedItems = [];
+  let subtotal = 0;
+
+  for (const it of items) {
+    const p = prodMap.get(it.id);
+    if (!p) {
+      return { ok: false, status: 400, error: `Product "${it.id}" is no longer available.` };
+    }
+    const unitPrice = Math.max(0, resolveVariantPrice(p, it.size));
+    if (unitPrice <= 0) {
+      return { ok: false, status: 400, error: `${p.name} is not available for online checkout.` };
+    }
+    const codAllowed = typeof p.cod_enabled === "boolean"
+      ? p.cod_enabled
+      : Boolean(p.specs && typeof p.specs === "object" && p.specs.cod_enabled);
+    if (isCodPayment && !codAllowed) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Pay on Delivery is not available for ${p.name}. Please complete payment via UPI, Card, or Net Banking.`
+      };
+    }
+    const nextNeed = (neededById.get(it.id) || 0) + it.qty;
+    if (Number(p.stock) < nextNeed) {
+      return {
+        ok: false,
+        status: 409,
+        error:
+          Number(p.stock) === 0
+            ? `${p.name} is currently out of stock.`
+            : `Only ${p.stock} unit(s) of ${p.name} available in showroom stock.`
+      };
+    }
+    const { gstIncluded, gstRate } = extractGstConfig(p);
+    neededById.set(it.id, nextNeed);
+    subtotal += unitPrice * it.qty;
+    resolvedItems.push({
+      id: p.id,
+      name: p.name,
+      brand: p.brand,
+      price: unitPrice,
+      size: it.size,
+      qty: it.qty,
+      gst_included: gstIncluded,
+      gst_rate: gstRate
+    });
+  }
+
+  const couponRes = await evaluateCoupon(coupon, subtotal);
+  const discount = couponRes.valid ? couponRes.discount : 0;
+  const calc = calculateOrderTotals(resolvedItems, discount);
+  const total = Math.max(1, calc.total);
+
+  return {
+    ok: true,
+    prodMap,
+    neededById,
+    resolvedItems,
+    couponRes,
+    subtotal,
+    discount,
+    baseTotal: calc.baseTotal,
+    gstAmount: calc.gstAmount,
+    total
+  };
+}
+
+async function commitStockAndCreateOrder({
+  req,
+  resolved,
+  customer,
+  isOnlinePay,
+  razorpayOrderId = null,
+  razorpayPaymentId = null,
+  preferredOrderRef = null
+}) {
+  const decremented = [];
+  async function rollbackStock() {
+    for (const entry of decremented) {
+      try {
+        const { data: cur } = await supabase.from("products").select("stock").eq("id", entry.id).maybeSingle();
+        if (cur) {
+          await supabase
+            .from("products")
+            .update({ stock: Number(cur.stock || 0) + entry.qty, updated_at: new Date().toISOString() })
+            .eq("id", entry.id);
+        }
+      } catch (rbErr) {
+        console.error(`Stock rollback failed for ${entry.id}:`, rbErr.message);
+      }
+    }
+    if (decremented.length) invalidateProductCache();
+  }
+
+  for (const [prodId, qtyUsed] of resolved.neededById.entries()) {
+    let currentStock = Number(resolved.prodMap.get(prodId).stock);
+    let updatedRow = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (currentStock < qtyUsed) {
+        await rollbackStock();
+        return {
+          ok: false,
+          status: 409,
+          error:
+            currentStock === 0
+              ? `${resolved.prodMap.get(prodId).name} just went out of stock.`
+              : `Only ${currentStock} unit(s) of ${resolved.prodMap.get(prodId).name} left in stock.`
+        };
+      }
+      const { data: uRow, error: stockErr } = await supabase
+        .from("products")
+        .update({ stock: currentStock - qtyUsed, updated_at: new Date().toISOString() })
+        .eq("id", prodId)
+        .eq("stock", currentStock)
+        .select("id, stock")
+        .maybeSingle();
+      if (stockErr) {
+        await rollbackStock();
+        throw stockErr;
+      }
+      if (uRow) {
+        updatedRow = uRow;
+        break;
+      }
+      const { data: fresh } = await supabase.from("products").select("stock").eq("id", prodId).maybeSingle();
+      currentStock = fresh ? Number(fresh.stock || 0) : 0;
+    }
+    if (!updatedRow) {
+      await rollbackStock();
+      return { ok: false, status: 409, error: `Stock for ${resolved.prodMap.get(prodId).name} changed. Please try again.` };
+    }
+    decremented.push({ id: prodId, qty: qtyUsed });
+  }
+  invalidateProductCache();
+
+  let created = null;
+  let insErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const orderRef = attempt === 0 && preferredOrderRef ? preferredOrderRef : `PCN-${crypto.randomInt(100000, 1000000)}`;
+    const rowToInsert = {
+      order_ref: orderRef,
+      user_id: req.user ? req.user.sub : null,
+      ...(razorpayOrderId ? { razorpay_order_id: razorpayOrderId } : {}),
+      ...(razorpayPaymentId ? { razorpay_payment_id: razorpayPaymentId } : {}),
+      items: resolved.resolvedItems,
+      subtotal: resolved.subtotal,
+      discount: resolved.discount,
+      coupon_code: resolved.couponRes.valid ? resolved.couponRes.code : "",
+      gst_amount: resolved.gstAmount,
+      amount_paise: resolved.total * 100,
+      payment_method: customer.payment,
+      payment_status: isOnlinePay ? "paid" : "pending",
+      customer_name: customer.name,
+      customer_phone: customer.phone,
+      customer_email: customer.email || (req.user ? req.user.email : ""),
+      shipping_address: customer.address,
+      city: customer.city,
+      pin: customer.pin,
+      notes: customer.notes || "",
+      status: "Confirmed"
+    };
+    const resIns = await supabase.from("orders").insert(rowToInsert).select("*").single();
+    created = resIns.data;
+    insErr = resIns.error;
+    if (!insErr || insErr.code !== "23505") break;
+  }
+
+  if (insErr) {
+    await rollbackStock();
+    throw insErr;
+  }
+
+  if (req.user && req.user.sub) {
+    await supabase
+      .from("users")
+      .update({
+        phone: customer.phone,
+        address: customer.address,
+        city: customer.city,
+        pin: customer.pin
+      })
+      .eq("id", req.user.sub);
+  }
+
+  return { ok: true, order: serializeOrder(created) };
+}
+
+// Public: report active payment gateway configuration (never exposes secret key)
+router.get("/payment-config", (_req, res) => {
+  const enabled = isRazorpayConfigured();
+  res.setHeader("Cache-Control", "public, max-age=60, s-maxage=60, stale-while-revalidate=300");
+  return res.json({
+    razorpayEnabled: enabled,
+    keyId: enabled ? process.env.RAZORPAY_KEY_ID : null
+  });
+});
+
+// Authenticated: create authoritative Razorpay order for online payment
+router.post("/razorpay/create-order", orderLimiter, requireAuth, async (req, res) => {
+  if (!isRazorpayConfigured()) {
+    return res.status(503).json({ error: "Razorpay online payments are not configured on the server yet." });
+  }
+  const parsed = createOrderSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0].message });
+  }
+
+  const { items, coupon, customer } = parsed.data;
+  try {
+    const resolved = await resolveAndValidateOrderCart(items, coupon, { isCodPayment: false });
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
+
+    const orderRef = `PCN-${crypto.randomInt(100000, 1000000)}`;
+    const rzOrder = await razorpayRequest("/orders", "POST", {
+      amount: resolved.total * 100,
+      currency: "INR",
+      receipt: orderRef,
+      notes: {
+        order_ref: orderRef,
+        user_id: String(req.user.sub),
+        customer_name: customer.name,
+        customer_phone: customer.phone
+      }
+    });
+
+    return res.status(201).json({
+      keyId: process.env.RAZORPAY_KEY_ID,
+      razorpayOrderId: rzOrder.id,
+      amountPaise: rzOrder.amount,
+      currency: rzOrder.currency || "INR",
+      orderRef,
+      subtotal: resolved.subtotal,
+      discount: resolved.discount,
+      base: resolved.baseTotal,
+      gst: resolved.gstAmount,
+      total: resolved.total
+    });
+  } catch (err) {
+    console.error("POST /api/orders/razorpay/create-order error:", err.message);
+    return res.status(502).json({ error: err.message || "Unable to initiate Razorpay payment. Please try again." });
+  }
+});
+
+// Authenticated: verify Razorpay HMAC-SHA256 signature & amount, then commit stock & order
+router.post("/razorpay/verify", orderLimiter, requireAuth, async (req, res) => {
+  if (!isRazorpayConfigured()) {
+    return res.status(503).json({ error: "Razorpay online payments are not configured on the server yet." });
+  }
+  const parsed = razorpayVerifySchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0].message });
+  }
+
+  const { razorpay_order_id, razorpay_payment_id, razorpay_signature, items, coupon, customer } = parsed.data;
+
+  try {
+    // Idempotency: if this Razorpay order was already verified & saved for this user, return it cleanly
+    const { data: existingOrder } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("razorpay_order_id", razorpay_order_id)
+      .maybeSingle();
+    if (existingOrder) {
+      if (Number(existingOrder.user_id) === Number(req.user.sub) || req.user.role === "admin") {
+        return res.status(200).json({ order: serializeOrder(existingOrder), idempotent: true });
+      }
+      return res.status(409).json({ error: "This Razorpay order has already been processed." });
+    }
+
+    // 1. Cryptographic HMAC-SHA256 signature verification
+    if (!verifyRazorpaySignature(razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
+      console.warn(`[SECURITY] Invalid Razorpay signature for order ${razorpay_order_id} from ${req.ip}`);
+      return res.status(400).json({ error: "Payment signature verification failed. Please contact the showroom if money was debited." });
+    }
+
+    // 2. Authoritative cart price, GST, coupon, and stock check
+    const resolved = await resolveAndValidateOrderCart(items, coupon, { isCodPayment: false });
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
+
+    // 3. Cross-check amount with Razorpay server to prevent cross-order cart swapping
+    let preferredOrderRef = null;
+    try {
+      const rzOrder = await razorpayRequest(`/orders/${encodeURIComponent(razorpay_order_id)}`, "GET");
+      if (Number(rzOrder.amount) !== resolved.total * 100) {
+        console.warn(`[SECURITY] Razorpay amount mismatch: paid ${rzOrder.amount} vs cart ${resolved.total * 100}`);
+        return res.status(400).json({ error: "Paid amount does not match cart total. Please contact the showroom." });
+      }
+      if (rzOrder.receipt && /^PCN-\d{6}$/.test(String(rzOrder.receipt))) {
+        preferredOrderRef = String(rzOrder.receipt);
+      }
+    } catch (rzErr) {
+      console.error("Razorpay order cross-check failed:", rzErr.message);
+      return res.status(502).json({ error: "Unable to verify payment status with Razorpay. Please retry." });
+    }
+
+    // 4. Commit stock & save verified paid order
+    const committed = await commitStockAndCreateOrder({
+      req,
+      resolved,
+      customer: {
+        ...customer,
+        payment: /^Razorpay/i.test(customer.payment) ? customer.payment : `Razorpay (${customer.payment})`
+      },
+      isOnlinePay: true,
+      razorpayOrderId: razorpay_order_id,
+      razorpayPaymentId: razorpay_payment_id,
+      preferredOrderRef
+    });
+    if (!committed.ok) {
+      return res.status(committed.status).json({ error: committed.error });
+    }
+    return res.status(201).json({ order: committed.order });
+  } catch (err) {
+    console.error("POST /api/orders/razorpay/verify error:", err.message);
+    return res.status(500).json({ error: "Unable to finalize verified order. Please contact the showroom with your Payment ID." });
+  }
+});
 
 // Public: validate coupon server-side against live product prices & GST rules
 router.post("/validate-coupon", orderLimiter, async (req, res) => {
@@ -230,183 +614,31 @@ router.post("/", orderLimiter, requireAuth, async (req, res) => {
   }
 
   const { items, coupon, customer } = parsed.data;
-  const decremented = [];
+  const isCodPayment = /delivery|cod|cash/i.test(customer.payment);
 
-  async function rollbackStock() {
-    for (const entry of decremented) {
-      try {
-        const { data: cur } = await supabase.from("products").select("stock").eq("id", entry.id).maybeSingle();
-        if (cur) {
-          await supabase
-            .from("products")
-            .update({ stock: Number(cur.stock || 0) + entry.qty, updated_at: new Date().toISOString() })
-            .eq("id", entry.id);
-        }
-      } catch (rbErr) {
-        console.error(`Stock rollback failed for ${entry.id}:`, rbErr.message);
-      }
-    }
-    if (decremented.length) invalidateProductCache();
+  // When Razorpay is configured, online payments MUST go through /razorpay/create-order + /razorpay/verify
+  if (!isCodPayment && isRazorpayConfigured()) {
+    return res.status(400).json({
+      error: "Please complete online payment securely through Razorpay Checkout."
+    });
   }
 
   try {
-    const ids = [...new Set(items.map((x) => x.id))];
-    const { data: dbProducts, error: prodErr } = await supabase
-      .from("products")
-      .select("*")
-      .in("id", ids);
-
-    if (prodErr) throw prodErr;
-    const prodMap = new Map((dbProducts || []).map((p) => [p.id, p]));
-
-    const isCodPayment = /delivery|cod|cash/i.test(customer.payment);
-
-    // Aggregate requested qty per product to verify pricing, stock, and COD eligibility accurately
-    const neededById = new Map();
-    const resolvedItems = [];
-    let subtotal = 0;
-
-    for (const it of items) {
-      const p = prodMap.get(it.id);
-      if (!p) {
-        return res.status(400).json({ error: `Product "${it.id}" is no longer available.` });
-      }
-      const unitPrice = Math.max(0, resolveVariantPrice(p, it.size));
-      if (unitPrice <= 0) {
-        return res.status(400).json({ error: `${p.name} is not available for online checkout.` });
-      }
-      const codAllowed = typeof p.cod_enabled === "boolean"
-        ? p.cod_enabled
-        : Boolean(p.specs && typeof p.specs === "object" && p.specs.cod_enabled);
-      if (isCodPayment && !codAllowed) {
-        return res.status(400).json({
-          error: `Pay on Delivery is not available for ${p.name}. Please complete payment via UPI, Card, or Net Banking.`
-        });
-      }
-      const nextNeed = (neededById.get(it.id) || 0) + it.qty;
-      if (Number(p.stock) < nextNeed) {
-        return res.status(409).json({
-          error:
-            Number(p.stock) === 0
-              ? `${p.name} is currently out of stock.`
-              : `Only ${p.stock} unit(s) of ${p.name} available in showroom stock.`
-        });
-      }
-      const { gstIncluded, gstRate } = extractGstConfig(p);
-      neededById.set(it.id, nextNeed);
-      subtotal += unitPrice * it.qty;
-      resolvedItems.push({
-        id: p.id,
-        name: p.name,
-        brand: p.brand,
-        price: unitPrice,
-        size: it.size,
-        qty: it.qty,
-        gst_included: gstIncluded,
-        gst_rate: gstRate
-      });
+    const resolved = await resolveAndValidateOrderCart(items, coupon, { isCodPayment });
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ error: resolved.error });
     }
 
-    const couponRes = await evaluateCoupon(coupon, subtotal);
-    const discount = couponRes.valid ? couponRes.discount : 0;
-    const calc = calculateOrderTotals(resolvedItems, discount);
-    const total = Math.max(1, calc.total);
-    const gstAmount = calc.gstAmount;
-    const isOnlinePay = !isCodPayment;
-
-    // Optimistic concurrency stock decrement with automatic rollback on conflict or error
-    for (const [prodId, qtyUsed] of neededById.entries()) {
-      let currentStock = Number(prodMap.get(prodId).stock);
-      let updatedRow = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (currentStock < qtyUsed) {
-          await rollbackStock();
-          return res.status(409).json({
-            error:
-              currentStock === 0
-                ? `${prodMap.get(prodId).name} just went out of stock.`
-                : `Only ${currentStock} unit(s) of ${prodMap.get(prodId).name} left in stock.`
-          });
-        }
-        const { data: uRow, error: stockErr } = await supabase
-          .from("products")
-          .update({ stock: currentStock - qtyUsed, updated_at: new Date().toISOString() })
-          .eq("id", prodId)
-          .eq("stock", currentStock)
-          .select("id, stock")
-          .maybeSingle();
-        if (stockErr) {
-          await rollbackStock();
-          throw stockErr;
-        }
-        if (uRow) {
-          updatedRow = uRow;
-          break;
-        }
-        const { data: fresh } = await supabase.from("products").select("stock").eq("id", prodId).maybeSingle();
-        currentStock = fresh ? Number(fresh.stock || 0) : 0;
-      }
-      if (!updatedRow) {
-        await rollbackStock();
-        return res.status(409).json({ error: `Stock for ${prodMap.get(prodId).name} changed. Please try again.` });
-      }
-      decremented.push({ id: prodId, qty: qtyUsed });
+    const committed = await commitStockAndCreateOrder({
+      req,
+      resolved,
+      customer,
+      isOnlinePay: !isCodPayment
+    });
+    if (!committed.ok) {
+      return res.status(committed.status).json({ error: committed.error });
     }
-    invalidateProductCache();
-
-    // Insert order with cryptographic order reference (retry once on rare order_ref collision)
-    let created = null;
-    let insErr = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const orderRef = `PCN-${crypto.randomInt(100000, 1000000)}`;
-      const resIns = await supabase
-        .from("orders")
-        .insert({
-          order_ref: orderRef,
-          user_id: req.user ? req.user.sub : null,
-          items: resolvedItems,
-          subtotal,
-          discount,
-          coupon_code: couponRes.valid ? couponRes.code : "",
-          gst_amount: gstAmount,
-          amount_paise: total * 100,
-          payment_method: customer.payment,
-          payment_status: isOnlinePay ? "paid" : "pending",
-          customer_name: customer.name,
-          customer_phone: customer.phone,
-          customer_email: customer.email || (req.user ? req.user.email : ""),
-          shipping_address: customer.address,
-          city: customer.city,
-          pin: customer.pin,
-          notes: customer.notes || "",
-          status: "Confirmed"
-        })
-        .select("*")
-        .single();
-      created = resIns.data;
-      insErr = resIns.error;
-      if (!insErr || insErr.code !== "23505") break;
-    }
-
-    if (insErr) {
-      await rollbackStock();
-      throw insErr;
-    }
-
-    // Also update signed-in user's saved delivery address for faster next checkout
-    if (req.user && req.user.sub) {
-      await supabase
-        .from("users")
-        .update({
-          phone: customer.phone,
-          address: customer.address,
-          city: customer.city,
-          pin: customer.pin
-        })
-        .eq("id", req.user.sub);
-    }
-
-    return res.status(201).json({ order: serializeOrder(created) });
+    return res.status(201).json({ order: committed.order });
   } catch (err) {
     console.error("POST /api/orders error:", err.message);
     return res.status(500).json({ error: "Unable to place order. Please try again." });

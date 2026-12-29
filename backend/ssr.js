@@ -32,7 +32,7 @@ const CATEGORIES = [
   },
   {
     id: "beds",
-    label: "Cot / Beds",
+    label: "Cots & Beds",
     brand: "Godrej Interio",
     desc: "Browse Godrej Interio wooden and hydraulic storage beds and cots at P Chinnakannu Nadar Firm on WGC Road, Thoothukudi, with local home delivery."
   },
@@ -50,13 +50,13 @@ const CATEGORIES = [
   },
   {
     id: "office",
-    label: "Home & Office Furnitures",
+    label: "Home & Office Furniture",
     brand: "Godrej Interio",
     desc: "Shop Godrej Interio ergonomic office chairs, study tables, and dining sets at P Chinnakannu Nadar Firm, Thoothukudi, for home and workspace comfort."
   },
   {
     id: "home-essentials",
-    label: "Home Essentials / Decors",
+    label: "Home Essentials & Decor",
     brand: "PCNF",
     desc: "Browse curated home essentials, pillows, bed linen, and practical decor at P Chinnakannu Nadar Firm on WGC Road, Thoothukudi, trusted since 1947."
   }
@@ -694,8 +694,8 @@ function renderProductCard(p, k) {
     </article>`;
 }
 
-function buildItemListJsonLd(products, siteBase = "https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app") {
-  const base = String(siteBase || "https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app").replace(/\/+$/, "");
+function buildItemListJsonLd(products, siteBase = "https://chinnakannunadarfirm.in") {
+  const base = String(siteBase || "https://chinnakannunadarfirm.in").replace(/\/+$/, "");
   return {
     "@context": "https://schema.org",
     "@type": "ItemList",
@@ -885,7 +885,7 @@ function resolveSiteBase(req) {
   const isLocal = !host || /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
   const rawProto = String(req.get("x-forwarded-proto") || req.protocol || "https").split(",")[0].trim().toLowerCase();
   const proto = rawProto === "http" ? "http" : "https";
-  return configured || (isLocal ? "https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app" : `${proto}://${host}`);
+  return configured || (isLocal ? "https://chinnakannunadarfirm.in" : `${proto}://${host}`);
 }
 
 function buildCanonicalUrl(req, fileName, products = []) {
@@ -948,7 +948,7 @@ function renderSsrFooter(year) {
   return `<footer class="site-footer on-dark" data-ssr-chrome="1"><div class="container wide"><div class="footer-top"><div class="footer-brand"><a class="brand" href="index.html"><span class="brand-text"><span class="brand-name">P Chinnakannu Nadar</span><span class="brand-sub">Firm . Since 1947</span></span></a><p>A Thoothukudi institution since 1947. Home of the Sleepwell Gallery and Godrej Interio, furnishing homes with quiet confidence for over seven decades.</p></div><div class="footer-col"><h4>Explore</h4><ul>${exploreLinks}</ul></div><div class="footer-col"><h4>Collections</h4><ul>${catLinks}</ul></div><div class="footer-col"><h4>Visit the Showroom</h4><address>274, WGC Road, Shanmugapuram<br>Thoothukudi 628002<br>Tamil Nadu, India</address><ul class="mt-1"><li><a href="tel:+918248893174">+91 82488 93174</a></li><li><a href="tel:+918220445548">+91 82204 45548</a></li></ul></div></div></div><div class="footer-word" aria-hidden="true">Since 1947</div><div class="container wide"><div class="footer-bottom"><span>&copy; ${year} P Chinnakannu Nadar Firm. All rights reserved.</span><nav aria-label="Legal"><a href="privacy.html">Privacy Policy</a><a href="terms.html">Terms of Use</a><a href="index.html#faq">FAQ</a></nav></div></div></footer>`;
 }
 
-const DEFAULT_SITE_ORIGIN = "https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app";
+const DEFAULT_SITE_ORIGIN = "https://chinnakannunadarfirm.in";
 
 function rewriteSiteOrigin(text, siteBase) {
   if (!siteBase || siteBase === DEFAULT_SITE_ORIGIN) return text;

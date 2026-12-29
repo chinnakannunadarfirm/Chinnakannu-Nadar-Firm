@@ -43,11 +43,11 @@ window.CATEGORIES = [
   { id: "lockers-locks", label: "Lockers & Locks", brand: "Godrej" },
   { id: "travel", label: "Bags and Luggage", brand: "American Tourister" },
   { id: "mattresses", label: "Mattresses", brand: "Sleepwell, Peps, Cirrus, Kurlon, Godrej Interio" },
-  { id: "beds", label: "Cot / Beds", brand: "Godrej Interio" },
+  { id: "beds", label: "Cots & Beds", brand: "Godrej Interio" },
   { id: "storage", label: "Wardrobes & Storage", brand: "Godrej Interio" },
   { id: "sofas", label: "Sofas & Seating", brand: "Godrej Interio" },
-  { id: "office", label: "Home & Office Furnitures", brand: "Godrej Interio" },
-  { id: "home-essentials", label: "Home Essentials / Decors", brand: "Sleepwell & Godrej Interio" }
+  { id: "office", label: "Home & Office Furniture", brand: "Godrej Interio" },
+  { id: "home-essentials", label: "Home Essentials & Decor", brand: "Sleepwell & Godrej Interio" }
 ];
 
 const STD_MATTRESS_SIZES = [

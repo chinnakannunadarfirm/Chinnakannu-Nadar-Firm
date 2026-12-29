@@ -14,7 +14,7 @@
 - Address: No. 274, WGC Road (West Great Cotton Road), Opposite Pallevasal Bus Stand, near Karur Vysya Bank and opposite IDBI Bank, Shanmugapuram, Thoothukudi (Tuticorin) 628002, Tamil Nadu, India
 - Coordinates: 8.8047366, 78.1486088
 - Phone & WhatsApp: +91 82488 93174, +91 82204 45548
-- Website: https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/
+- Website: https://chinnakannunadarfirm.in/
 - Instagram: https://www.instagram.com/chinnakannunadarfirm_1947/
 - Google Maps: https://www.google.com/maps/place/P+Chinnakannu+Nadar+Firm/@8.8047366,78.1486088,17z/
 - Showroom Hours: Monday to Saturday 10:00 AM to 9:30 PM, Sunday 10:00 AM to 2:00 PM (IST)
@@ -36,17 +36,17 @@
 - Online payment via UPI, Credit/Debit Card, and Net Banking (signed-in customer checkout), plus Pay on Delivery on eligible items and GST invoicing.
 
 ## Key Pages
-- [Home](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/): Showroom overview, featured catalogue, Google reviews, and FAQs.
-- [Full Collections](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/collections.html): Searchable catalogue with fuzzy search, live pricing, and stock.
-- [Mattresses (Sleepwell, Peps, Cirrus, Kurlon)](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/collections.html?cat=mattresses)
-- [Godrej Home Lockers & Safes](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/collections.html?cat=lockers-locks)
-- [Cots & Beds (Godrej Interio)](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/collections.html?cat=beds)
-- [Sofas & Recliners (Godrej Interio)](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/collections.html?cat=sofas)
-- [Wardrobes & Steel Almirahs](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/collections.html?cat=storage)
-- [Home & Office Furniture](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/collections.html?cat=office)
-- [Bags & Luggage (American Tourister)](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/collections.html?cat=travel)
-- [Home Essentials & Bedding](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/collections.html?cat=home-essentials)
-- [Interactive Sleep Finder](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/sleep-finder.html): 5-question mattress matcher.
-- [Heritage Since 1947](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/about.html)
-- [Contact & Directions](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/contact.html)
-- [Complete Product Knowledge Base (llms-full.txt)](https://p-chinnakannu-nadar-firm-1947-thoot.vercel.app/llms-full.txt)
+- [Home](https://chinnakannunadarfirm.in/): Showroom overview, featured catalogue, Google reviews, and FAQs.
+- [Full Collections](https://chinnakannunadarfirm.in/collections.html): Searchable catalogue with fuzzy search, live pricing, and stock.
+- [Mattresses (Sleepwell, Peps, Cirrus, Kurlon)](https://chinnakannunadarfirm.in/collections.html?cat=mattresses)
+- [Godrej Home Lockers & Safes](https://chinnakannunadarfirm.in/collections.html?cat=lockers-locks)
+- [Cots & Beds (Godrej Interio)](https://chinnakannunadarfirm.in/collections.html?cat=beds)
+- [Sofas & Recliners (Godrej Interio)](https://chinnakannunadarfirm.in/collections.html?cat=sofas)
+- [Wardrobes & Steel Almirahs](https://chinnakannunadarfirm.in/collections.html?cat=storage)
+- [Home & Office Furniture](https://chinnakannunadarfirm.in/collections.html?cat=office)
+- [Bags & Luggage (American Tourister)](https://chinnakannunadarfirm.in/collections.html?cat=travel)
+- [Home Essentials & Bedding](https://chinnakannunadarfirm.in/collections.html?cat=home-essentials)
+- [Interactive Sleep Finder](https://chinnakannunadarfirm.in/sleep-finder.html): 5-question mattress matcher.
+- [Heritage Since 1947](https://chinnakannunadarfirm.in/about.html)
+- [Contact & Directions](https://chinnakannunadarfirm.in/contact.html)
+- [Complete Product Knowledge Base (llms-full.txt)](https://chinnakannunadarfirm.in/llms-full.txt)

@@ -1882,6 +1882,15 @@ h1, h2, h3, h4, h5, p, figure, blockquote { margin: 0; }
 }
 .co-pill-chip:hover { border-color: var(--ink); background: var(--ink); color: var(--ivory); }
 .co-panel-note { font-size: 12.5px; color: var(--muted); margin-top: 12px; line-height: 1.55; }
+.co-rzp-panel {
+  margin-top: 18px; padding: 16px 18px; border-radius: 10px;
+  background: #faf6ee; border: 1px solid rgba(176, 138, 82, .35);
+}
+.co-rzp-badge {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase;
+  color: #1f5135;
+}
 
 /* Actions Bar */
 .co-actions-bar {
@@ -2360,7 +2369,9 @@ img { max-width: 100%; }
   .co-summary-strip { flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px 16px; }
   .co-sum-item { grid-template-columns: 52px 1fr auto; gap: 10px; }
   .co-sum-item img { width: 52px; height: 60px; }
-  .co-grand-val { font-size: 1.35rem; }
+  .co-grand-val { font-size: 1.35rem; white-space: nowrap; flex-shrink: 0; }
+  .finder-progress { gap: 5px; margin-bottom: 28px; }
+  .finder-prog-step span { font-size: 9px; letter-spacing: .08em; }
   .co-patron-btn { width: 100%; justify-content: center; }
   .rp-card { width: 100%; border-radius: 20px; }
 }

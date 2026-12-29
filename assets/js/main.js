@@ -4156,6 +4156,56 @@
       return `COD is not available for ${blocked[0]} and ${blocked.length - 1} more`;
     };
 
+    let razorpayConfig = { enabled: false, keyId: null };
+    const rzpPanel = $("[data-rzp-panel]", form);
+    const rzpNote = $("[data-rzp-note]", form);
+
+    function loadRazorpaySdk() {
+      if (window.Razorpay) return Promise.resolve(window.Razorpay);
+      return new Promise((resolve, reject) => {
+        const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+        if (existing) {
+          if (existing.dataset.rzpFailed === "1") {
+            existing.remove();
+          } else {
+            existing.addEventListener("load", () => (window.Razorpay ? resolve(window.Razorpay) : reject(new Error("Razorpay SDK unavailable."))), { once: true });
+            existing.addEventListener("error", () => reject(new Error("Unable to load Razorpay Checkout.")), { once: true });
+            return;
+          }
+        }
+        const s = document.createElement("script");
+        s.src = "https://checkout.razorpay.com/v1/checkout.js";
+        s.async = true;
+        s.onload = () => (window.Razorpay ? resolve(window.Razorpay) : reject(new Error("Razorpay SDK unavailable.")));
+        s.onerror = () => {
+          s.dataset.rzpFailed = "1";
+          reject(new Error("Unable to load Razorpay Checkout. Check your connection and try again."));
+        };
+        document.head.appendChild(s);
+      });
+    }
+
+    function syncPaymentPanels() {
+      const val = getPaymentMethod();
+      const useRzp = razorpayConfig.enabled && val !== "Pay on Delivery";
+      $$(".co-pay-tab", form).forEach(t => t.classList.toggle("is-active", $("input", t).checked));
+      if (rzpPanel) {
+        rzpPanel.hidden = !useRzp;
+        if (rzpNote && useRzp) {
+          const methodHint = val === "UPI"
+            ? "UPI (GPay, PhonePe, Paytm, BHIM)"
+            : val === "Card"
+              ? "Credit or Debit Card (Visa, Mastercard, RuPay)"
+              : "Net Banking across all major Indian banks";
+          rzpNote.textContent = `Click Pay below to open the official Razorpay Checkout window and complete payment securely using ${methodHint}.`;
+        }
+      }
+      $$("[data-pay-panel]", form).forEach(p => {
+        const showManual = !useRzp && p.dataset.payPanel === val;
+        p.classList.toggle("is-active", showManual);
+      });
+    }
+
     const syncCodAvailability = () => {
       const codTab = $("[data-cod-option]", form);
       const codStatus = $("[data-cod-status]", form);
@@ -4178,8 +4228,7 @@
       if (!allowed && codRadio && codRadio.checked && upiRadio) {
         codRadio.checked = false;
         upiRadio.checked = true;
-        $$(".co-pay-tab", form).forEach(t => t.classList.toggle("is-active", $("input", t).checked));
-        $$("[data-pay-panel]", form).forEach(p => p.classList.toggle("is-active", p.dataset.payPanel === "UPI"));
+        syncPaymentPanels();
       }
       return allowed;
     };
@@ -4348,11 +4397,22 @@
       });
     }));
 
+    if (/^https?:$/i.test(location.protocol)) {
+      fetch("/api/orders/payment-config", { credentials: "same-origin" })
+        .then(r => (r.ok && (r.headers.get("content-type") || "").includes("application/json") ? r.json() : null))
+        .then(d => {
+          if (d && d.razorpayEnabled && d.keyId) {
+            razorpayConfig = { enabled: true, keyId: d.keyId };
+            syncPaymentPanels();
+            syncTotals();
+          }
+        })
+        .catch(() => {});
+    }
+
     /* Payment method tabs */
     $$("input[name=paymentMethod]", form).forEach(r => r.addEventListener("change", () => {
-      const val = r.value;
-      $$(".co-pay-tab", form).forEach(t => t.classList.toggle("is-active", $("input", t).checked));
-      $$("[data-pay-panel]", form).forEach(p => p.classList.toggle("is-active", p.dataset.payPanel === val));
+      syncPaymentPanels();
       syncTotals();
     }));
     const codOptionEl = $("[data-cod-option]", form);
@@ -4412,8 +4472,9 @@
         setCoErr("Pay on Delivery is not available for the selected products. Please choose UPI, Card, or Net Banking.");
         return;
       }
-      let paymentDetail = method;
-      if (method === "UPI") {
+      const useRazorpayFlow = razorpayConfig.enabled && method !== "Pay on Delivery";
+      let paymentDetail = useRazorpayFlow ? `Razorpay (${method})` : method;
+      if (!useRazorpayFlow && method === "UPI") {
         const upiInp = $("#pay-upi", form);
         const v = upiInp.value.trim();
         const f = upiInp.closest(".field");
@@ -4425,7 +4486,7 @@
         }
         f.classList.remove("has-error");
         paymentDetail = `UPI (${v})`;
-      } else if (method === "Card") {
+      } else if (!useRazorpayFlow && method === "Card") {
         const num = $("#pay-card-num", form), nm = $("#pay-card-name", form), exp = $("#pay-card-exp", form), cvv = $("#pay-card-cvv", form);
         const rawNum = num.value.replace(/\s+/g, "");
         const checkField = (inp, cond, msg) => {
@@ -4435,45 +4496,164 @@
           return cond;
         };
         const okC = [
-          checkField(num, luhnValid(rawNum), "Enter a valid 16-digit card number."),
+          checkField(num, luhnValid(rawNum), "Invalid card number. Please check the digits."),
           checkField(nm, nm.value.trim().length >= 2, "Enter the name printed on card."),
           checkField(exp, expiryValid(exp.value.trim()), "Enter a valid, non-expired MM/YY."),
           checkField(cvv, /^\d{3,4}$/.test(cvv.value.trim()), "Enter a 3 or 4 digit CVV.")
         ].every(Boolean);
         if (!okC) { const first = $('[data-pay-panel="Card"] .has-error input', form); if (first) first.focus(); return; }
         paymentDetail = `Card ending in ${rawNum.slice(-4)}`;
-      } else if (method === "Net Banking") {
+      } else if (!useRazorpayFlow && method === "Net Banking") {
         paymentDetail = `Net Banking (${$("#pay-bank", form).value})`;
       }
 
       const data = Object.fromEntries(new FormData(form).entries());
       const totals = syncTotals();
       submitBtn.disabled = true;
-      submitText.textContent = method === "Pay on Delivery" ? "Confirming order..." : "Processing payment...";
+      submitText.textContent = method === "Pay on Delivery"
+        ? "Confirming order..."
+        : (useRazorpayFlow ? "Opening Razorpay..." : "Processing payment...");
 
       const fullAddress = data.deliveryMode.startsWith("Showroom Pickup")
         ? "Showroom Pickup at 274, WGC Road, Thoothukudi 628002"
         : `${data.address}${data.landmark ? ", " + data.landmark : ""}`;
 
-      // 1. Primary production path: Authoritative server-side order & inventory decrement
+      const orderItemsPayload = items.map(x => ({ id: x.id, size: x.size || "Standard", qty: Number(x.qty) || 1 }));
+      const customerPayload = {
+        name: data.name,
+        phone: data.phone,
+        email: data.email || "",
+        address: fullAddress,
+        city: data.city || "Thoothukudi",
+        pin: data.pin || "628002",
+        notes: data.deliveryMode || "Home Delivery and Setup",
+        payment: paymentDetail
+      };
+
+      const finishConfirmedOrder = orderObj => {
+        orderObj.customer.deliveryMode = data.deliveryMode;
+        (orderObj.items || []).forEach(it => {
+          const p = PRODUCTS.find(x => x.id === it.id);
+          if (p && typeof p.stock === "number") p.stock = Math.max(0, p.stock - it.qty);
+        });
+        try {
+          const localOrders = JSON.parse(localStorage.getItem("pcn-orders") || "[]");
+          localOrders.push(orderObj);
+          localStorage.setItem("pcn-orders", JSON.stringify(localOrders.slice(-30)));
+          sessionStorage.removeItem("pcn-checkout");
+        } catch (_) {}
+        if (fromCart) Cart.clear();
+        showConfirmation(orderObj);
+      };
+
+      // 0. Live Razorpay Checkout Flow (UPI, Cards, Net Banking)
+      if (useRazorpayFlow) {
+        try {
+          const [rzRes, RazorpayCtor] = await Promise.all([
+            fetch("/api/orders/razorpay/create-order", {
+              method: "POST",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                items: orderItemsPayload,
+                coupon: totals.coupon || "",
+                customer: customerPayload
+              })
+            }),
+            loadRazorpaySdk()
+          ]);
+          const rzData = await rzRes.json().catch(() => ({}));
+          if (!rzRes.ok) {
+            submitBtn.disabled = false;
+            syncTotals();
+            if (rzRes.status === 401) {
+              Account.save(null);
+              pendingStep2 = true;
+              setCoErr("Please sign in to complete your payment.");
+              openAuthModal("login");
+              return;
+            }
+            setCoErr(rzData.error || "Unable to start Razorpay payment. Please try again.");
+            return;
+          }
+
+          const rzp = new RazorpayCtor({
+            key: rzData.keyId || razorpayConfig.keyId,
+            amount: rzData.amountPaise,
+            currency: rzData.currency || "INR",
+            name: SITE.name,
+            description: `Order ${rzData.orderRef}`,
+            order_id: rzData.razorpayOrderId,
+            prefill: {
+              name: data.name || "",
+              email: data.email || (Account.user && Account.user.email) || "",
+              contact: String(data.phone || "").replace(/[^\d+]/g, "")
+            },
+            theme: { color: "#15120f" },
+            modal: {
+              ondismiss: () => {
+                submitBtn.disabled = false;
+                syncTotals();
+                setCoErr("Payment was cancelled. You can retry whenever you are ready.");
+              }
+            },
+            handler: async response => {
+              submitText.textContent = "Verifying payment...";
+              try {
+                const verRes = await fetch("/api/orders/razorpay/verify", {
+                  method: "POST",
+                  credentials: "include",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    razorpay_order_id: response.razorpay_order_id,
+                    razorpay_payment_id: response.razorpay_payment_id,
+                    razorpay_signature: response.razorpay_signature,
+                    items: orderItemsPayload,
+                    coupon: totals.coupon || "",
+                    customer: customerPayload
+                  })
+                });
+                const verData = await verRes.json().catch(() => ({}));
+                if (!verRes.ok || !verData.order) {
+                  submitBtn.disabled = false;
+                  syncTotals();
+                  setCoErr(verData.error || `Payment received (${response.razorpay_payment_id}), but order verification failed. Please contact our showroom.`);
+                  return;
+                }
+                finishConfirmedOrder(verData.order);
+              } catch (_) {
+                submitBtn.disabled = false;
+                syncTotals();
+                setCoErr(`Connection interrupted while verifying payment (${response.razorpay_payment_id}). Please contact +91 82488 93174.`);
+              }
+            }
+          });
+          rzp.on("payment.failed", errEvt => {
+            submitBtn.disabled = false;
+            syncTotals();
+            const desc = errEvt && errEvt.error && errEvt.error.description;
+            setCoErr(desc || "Payment failed. Please try another payment method.");
+          });
+          rzp.open();
+          return;
+        } catch (err) {
+          submitBtn.disabled = false;
+          syncTotals();
+          setCoErr((err && err.message) || "Unable to open Razorpay Checkout. Please try again.");
+          return;
+        }
+      }
+
+      // 1. Primary production path: Authoritative server-side order & inventory decrement (COD or demo mode)
       try {
         const res = await fetch("/api/orders", {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            items: items.map(x => ({ id: x.id, size: x.size || "Standard", qty: Number(x.qty) || 1 })),
+            items: orderItemsPayload,
             coupon: totals.coupon || "",
-            customer: {
-              name: data.name,
-              phone: data.phone,
-              email: data.email || "",
-              address: fullAddress,
-              city: data.city || "Thoothukudi",
-              pin: data.pin || "628002",
-              notes: data.deliveryMode || "Home Delivery and Setup",
-              payment: paymentDetail
-            }
+            customer: customerPayload
           })
         });
         const ct = res.headers.get("content-type") || "";
@@ -4493,21 +4673,7 @@
             setCoErr(payload.error || "Unable to complete order. Please check your details.");
             return;
           }
-          const orderObj = payload.order;
-          orderObj.customer.deliveryMode = data.deliveryMode;
-          // Sync local stock immediately
-          (orderObj.items || []).forEach(it => {
-            const p = PRODUCTS.find(x => x.id === it.id);
-            if (p && typeof p.stock === "number") p.stock = Math.max(0, p.stock - it.qty);
-          });
-          try {
-            const localOrders = JSON.parse(localStorage.getItem("pcn-orders") || "[]");
-            localOrders.push(orderObj);
-            localStorage.setItem("pcn-orders", JSON.stringify(localOrders.slice(-30)));
-            sessionStorage.removeItem("pcn-checkout");
-          } catch (_) {}
-          if (fromCart) Cart.clear();
-          showConfirmation(orderObj);
+          finishConfirmedOrder(payload.order);
           return;
         }
       } catch (_) {}
