@@ -1651,13 +1651,36 @@
     });
   }
 
-  logoutBtn.addEventListener("click", async () => {
-    if (useApi) {
-      await api("/api/auth/logout", { method: "POST" }).catch(() => {});
-    }
-    try { sessionStorage.removeItem(STORAGE_SESSION); } catch (_) {}
-    window.location.href = "index.html";
+  const logoutModal = document.getElementById("logoutModal");
+  const confirmLogoutBtn = document.getElementById("confirmLogoutBtn");
+  const closeLogoutModal = () => {
+    if (logoutModal) logoutModal.hidden = true;
+  };
+  document.querySelectorAll("[data-close-logout]").forEach((el) => {
+    el.addEventListener("click", closeLogoutModal);
   });
+
+  logoutBtn.addEventListener("click", () => {
+    if (logoutModal) {
+      logoutModal.hidden = false;
+    } else if (window.confirm("Are you sure you want to sign out of the Admin Panel?")) {
+      if (useApi) api("/api/auth/logout", { method: "POST" }).catch(() => {});
+      try { sessionStorage.removeItem(STORAGE_SESSION); } catch (_) {}
+      window.location.href = "index.html";
+    }
+  });
+
+  if (confirmLogoutBtn) {
+    confirmLogoutBtn.addEventListener("click", async () => {
+      confirmLogoutBtn.disabled = true;
+      confirmLogoutBtn.textContent = "Signing out...";
+      if (useApi) {
+        await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+      }
+      try { sessionStorage.removeItem(STORAGE_SESSION); } catch (_) {}
+      window.location.href = "index.html";
+    });
+  }
 
   searchInput.addEventListener("input", renderTable);
   categoryFilter.addEventListener("change", renderTable);

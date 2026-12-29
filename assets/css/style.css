@@ -1503,6 +1503,15 @@ h1, h2, h3, h4, h5, p, figure, blockquote { margin: 0; }
 .auth-dialog .field .error { margin-top: 5px; font-size: 11.5px; line-height: 1.35; }
 .auth-dialog .field .error:empty { display: none; }
 .auth-dialog .btn.solid.block { height: 46px; border-radius: 9px; margin-top: 2px; }
+.confirm-dialog { width: min(410px, 100%); padding: 26px 28px 24px; }
+.confirm-dialog .h3 { margin-bottom: 10px; }
+.confirm-dialog-copy { font-size: 13.5px; line-height: 1.55; color: var(--muted); margin: 0 0 22px; }
+.confirm-dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.confirm-dialog-actions .btn { height: 44px; border-radius: 9px; justify-content: center; padding: 0 14px; }
+.confirm-dialog-actions .btn.ghost {
+  background: transparent; color: var(--ink); border: 1px solid rgba(21, 18, 15, .2);
+}
+.confirm-dialog-actions .btn.ghost:hover { border-color: var(--ink); background: rgba(21, 18, 15, .04); }
 .pw-wrap { position: relative; display: flex; align-items: center; }
 .pw-wrap input, .auth-dialog .pw-wrap input { padding-right: 42px; }
 .pw-toggle {

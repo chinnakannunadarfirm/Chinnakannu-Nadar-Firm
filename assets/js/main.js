@@ -893,6 +893,19 @@
           </form>
         </div>
       </div>
+      <div class="modal" id="signoutModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="signoutTitle">
+        <div class="modal-backdrop" data-close-signout></div>
+        <div class="auth-dialog confirm-dialog">
+          <button class="circle-btn modal-close" type="button" data-close-signout aria-label="Cancel sign out">${ICON.close}</button>
+          <span class="eyebrow">My Account</span>
+          <h3 class="h3 mt-1" id="signoutTitle">Sign out <em>of your account?</em></h3>
+          <p class="confirm-dialog-copy">You can sign back in anytime to view your orders, wishlist, and saved delivery details.</p>
+          <div class="confirm-dialog-actions">
+            <button class="btn ghost" type="button" data-close-signout>Cancel</button>
+            <button class="btn solid" type="button" data-confirm-signout>Yes, Sign Out</button>
+          </div>
+        </div>
+      </div>
       <div class="lightbox" id="lightbox" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Image viewer">
         <button class="circle-btn lb-close" type="button" aria-label="Close">${ICON.close}</button>
         <button class="circle-btn lb-prev prev" type="button" aria-label="Previous image">${ICON.arrow}</button>
@@ -1791,6 +1804,22 @@
     m.setAttribute("aria-hidden", "true");
     body.classList.remove("is-locked");
   }
+  function openSignoutModal() {
+    const m = $("#signoutModal");
+    if (!m) return;
+    m.classList.add("is-open");
+    m.setAttribute("aria-hidden", "false");
+    body.classList.add("is-locked");
+    const cancelBtn = $("[data-close-signout].btn", m);
+    if (cancelBtn) cancelBtn.focus();
+  }
+  function closeSignoutModal() {
+    const m = $("#signoutModal");
+    if (!m) return;
+    m.classList.remove("is-open");
+    m.setAttribute("aria-hidden", "true");
+    body.classList.remove("is-locked");
+  }
   function setAuthTab(tab) {
     const m = $("#authModal");
     if (!m) return;
@@ -2051,6 +2080,15 @@
       if (profJump) { setProfileTab(profJump.dataset.profTabJump); return; }
 
       if (t.closest("[data-signout]")) {
+        openSignoutModal();
+        return;
+      }
+      if (t.closest("[data-close-signout]")) {
+        closeSignoutModal();
+        return;
+      }
+      if (t.closest("[data-confirm-signout]")) {
+        closeSignoutModal();
         fetch("/api/auth/logout", { method: "POST", credentials: "include" }).catch(() => {});
         Account.remoteOrders = null;
         Account.save(null);
@@ -2674,10 +2712,11 @@
 
     document.addEventListener("keydown", e => {
       if (e.key !== "Escape") return;
-      const cd = $("#cartDrawer"), wd = $("#wishlistDrawer"), qv = $("#quickView"), am = $("#authModal"), ns = $("#navSearch");
+      const cd = $("#cartDrawer"), wd = $("#wishlistDrawer"), qv = $("#quickView"), am = $("#authModal"), sm = $("#signoutModal"), ns = $("#navSearch");
       if ((cd && cd.classList.contains("is-open")) || (wd && wd.classList.contains("is-open"))) closeDrawers();
       if (qv && qv.classList.contains("is-open")) closeQuickView();
       if (am && am.classList.contains("is-open")) closeAuthModal();
+      if (sm && sm.classList.contains("is-open")) closeSignoutModal();
       if (ns && ns.classList.contains("is-open")) { const c = $("[data-close-search]", ns); if (c) c.click(); }
       if (body.classList.contains("menu-open")) { const mt = $(".menu-toggle"); if (mt) mt.click(); }
     });
