@@ -770,7 +770,7 @@
         </div>
       </div>
       <div class="modal" id="authModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="authTitle">
-        <div class="modal-backdrop" data-close-auth></div>
+        <div class="modal-backdrop"></div>
         <div class="auth-dialog">
           <button class="circle-btn modal-close" type="button" data-close-auth aria-label="Close account dialog">${ICON.close}</button>
           <span class="eyebrow">My Account</span>
@@ -894,7 +894,7 @@
         </div>
       </div>
       <div class="modal" id="signoutModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="signoutTitle">
-        <div class="modal-backdrop" data-close-signout></div>
+        <div class="modal-backdrop"></div>
         <div class="auth-dialog confirm-dialog">
           <button class="circle-btn modal-close" type="button" data-close-signout aria-label="Cancel sign out">${ICON.close}</button>
           <span class="eyebrow">My Account</span>
