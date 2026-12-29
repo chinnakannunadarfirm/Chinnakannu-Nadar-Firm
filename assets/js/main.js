@@ -2480,6 +2480,16 @@
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           if (data.retryAfter) startResendCooldown(data.retryAfter);
+          if (data.notRegistered) {
+            const errEl = $("[data-auth-error]");
+            const suEmail = $("#su-email");
+            if (suEmail && email) suEmail.value = email;
+            if (errEl) {
+              errEl.innerHTML = 'This email is not registered yet. <button type="button" class="auth-text-link" data-auth-tab="signup">Sign up to create an account</button>.';
+              errEl.hidden = false;
+            }
+            return false;
+          }
           const fallback = (res.status === 404 || res.status === 405)
             ? "Backend API not reachable here. Open the site on http://localhost:3000 or the live Vercel URL."
             : "Unable to send verification code right now. Please try again.";

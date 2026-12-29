@@ -727,7 +727,7 @@ router.post("/forgot-password", resetLimiter, async (req, res) => {
   }
 
   const { email } = parsed.data;
-  const genericOk = "If an account is registered with that email, a 6-digit verification code has been sent.";
+  const genericOk = "A 6-digit verification code has been sent to your email.";
 
   try {
     const { data: user, error: userErr } = await supabase
@@ -738,7 +738,10 @@ router.post("/forgot-password", resetLimiter, async (req, res) => {
 
     if (userErr) throw userErr;
     if (!user) {
-      return res.json({ ok: true, message: genericOk });
+      return res.status(404).json({
+        error: "This email is not registered yet. Please sign up to create an account.",
+        notRegistered: true
+      });
     }
 
     const { data: recent } = await supabase
