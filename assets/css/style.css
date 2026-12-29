@@ -2579,11 +2579,18 @@ body[data-page="checkout"] .float-actions { display: none; }
    Dedicated Profile Page (profile.html)
    -------------------------------------------------------------------------- */
 [data-page="profile"] { background: #f4efe6; }
+[data-page="profile"] .co-field input,
+[data-page="profile"] .co-field select,
+[data-page="profile"] .co-field textarea,
+[data-page="profile"] .co-edit-btn,
+[data-page="profile"] .co-primary-btn,
+[data-page="profile"] .order-item-thumb,
+[data-page="profile"] .mini-btn { border-radius: 0; }
 .pf-hero-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
 .pf-guest {
   text-align: center; background: #ffffff;
-  border: 1px solid rgba(21,18,15,.08); border-radius: 18px;
+  border: 1px solid rgba(21,18,15,.1); border-radius: 0;
   padding: clamp(44px, 6vw, 72px) 24px;
   box-shadow: 0 22px 48px -32px rgba(21,18,15,.18);
 }
@@ -2596,7 +2603,7 @@ body[data-page="checkout"] .float-actions { display: none; }
 .pf-sidebar {
   position: sticky; top: 88px;
   background: #15120f; color: var(--ivory);
-  border-radius: 16px; padding: 26px 20px 22px;
+  border-radius: 0; padding: 26px 20px 22px;
   display: flex; flex-direction: column; gap: 22px;
   box-shadow: 0 24px 50px -28px rgba(15, 12, 10, .45);
 }
@@ -2617,7 +2624,7 @@ body[data-page="checkout"] .float-actions { display: none; }
 .pf-nav { display: flex; flex-direction: column; gap: 4px; }
 .pf-nav button {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  width: 100%; padding: 12px 14px; border-radius: 10px;
+  width: 100%; padding: 12px 14px; border-radius: 0;
   font-size: 11.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase;
   color: rgba(247,242,234,.68); text-align: left;
   transition: background .2s, color .2s;
@@ -2625,13 +2632,13 @@ body[data-page="checkout"] .float-actions { display: none; }
 .pf-nav button:hover { background: rgba(247,242,234,.07); color: var(--ivory); }
 .pf-nav button.is-active { background: rgba(196,160,102,.18); color: var(--brass-2); }
 .pf-nav button em {
-  font-style: normal; font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  font-style: normal; font-size: 11px; padding: 2px 8px; border-radius: 0;
   background: rgba(247,242,234,.1); color: rgba(247,242,234,.8);
 }
 .pf-nav button.is-active em { background: var(--brass); color: #15120f; font-weight: 700; }
 
 .pf-signout {
-  margin-top: 6px; height: 42px; width: 100%; border-radius: 999px;
+  margin-top: 6px; height: 42px; width: 100%; border-radius: 0;
   border: 1px solid rgba(247,242,234,.2); color: rgba(247,242,234,.82);
   font-size: 11px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase;
   transition: background .2s, color .2s, border-color .2s;
@@ -2639,8 +2646,8 @@ body[data-page="checkout"] .float-actions { display: none; }
 .pf-signout:hover { background: var(--ivory); color: var(--ink); border-color: var(--ivory); }
 
 .pf-card {
-  background: #ffffff; border: 1px solid rgba(21,18,15,.08);
-  border-radius: 16px; padding: clamp(24px, 3.2vw, 40px);
+  background: #ffffff; border: 1px solid rgba(21,18,15,.1);
+  border-radius: 0; padding: clamp(24px, 3.2vw, 40px);
   box-shadow: 0 22px 48px -32px rgba(21,18,15,.18);
 }
 
@@ -2649,8 +2656,8 @@ body[data-page="checkout"] .float-actions { display: none; }
   margin-bottom: 24px;
 }
 .pf-kpi {
-  text-align: left; padding: 18px 20px; border-radius: 12px;
-  background: #faf7f2; border: 1px solid rgba(21,18,15,.08);
+  text-align: left; padding: 18px 20px; border-radius: 0;
+  background: #faf7f2; border: 1px solid rgba(21,18,15,.1);
   transition: border-color .2s, transform .2s, background .2s;
 }
 .pf-kpi:hover { border-color: var(--brass); background: #fff; transform: translateY(-2px); }
@@ -2666,9 +2673,9 @@ body[data-page="checkout"] .float-actions { display: none; }
 .pf-card .order-card,
 .pf-card .coupon-card,
 .pf-card .recent-card {
-  border-radius: 12px; background: #faf7f2; border-color: rgba(21,18,15,.09);
+  border-radius: 0; background: #faf7f2; border-color: rgba(21,18,15,.1);
 }
-.pf-card .recent-card img { border-radius: 8px; }
+.pf-card .recent-card img { border-radius: 0; }
 .pf-sec-divider { height: 1px; background: rgba(21,18,15,.08); margin: 32px 0 26px; }
 
 /* Stock badges & Order progress timeline */
@@ -2684,8 +2691,8 @@ body[data-page="checkout"] .float-actions { display: none; }
 
 .order-track {
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
-  margin: 14px 0 12px; padding: 12px 14px; border-radius: 10px;
-  background: #ffffff; border: 1px solid rgba(21,18,15,.07);
+  margin: 14px 0 12px; padding: 12px 14px; border-radius: 0;
+  background: #ffffff; border: 1px solid rgba(21,18,15,.08);
 }
 .order-track-step {
   position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px;
