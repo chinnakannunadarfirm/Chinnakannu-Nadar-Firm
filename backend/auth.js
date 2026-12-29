@@ -272,7 +272,7 @@ router.post("/signup", authLimiter, async (req, res) => {
       return res.status(409).json({ error: "An account with this email already exists" });
     }
 
-    const passwordHash = await bcrypt.hash(password, 12);
+    const passwordHash = await bcrypt.hash(password, 10);
     const { data: user, error: insertErr } = await supabase
       .from("users")
       .insert({
@@ -624,7 +624,7 @@ router.post("/change-password", requireAuth, authLimiter, async (req, res) => {
     }
 
     const nextVersion = Number(user.token_version || 0) + 1;
-    const newHash = await bcrypt.hash(parsed.data.newPassword, 12);
+    const newHash = await bcrypt.hash(parsed.data.newPassword, 10);
     const { error: updErr } = await supabase
       .from("users")
       .update({ password_hash: newHash, token_version: nextVersion })
@@ -876,7 +876,7 @@ router.post("/reset-password", resetLimiter, async (req, res) => {
       .maybeSingle();
     const nextVersion = Number((targetUser && targetUser.token_version) || 0) + 1;
 
-    const newHash = await bcrypt.hash(newPassword, 12);
+    const newHash = await bcrypt.hash(newPassword, 10);
     const { error: updErr } = await supabase
       .from("users")
       .update({ password_hash: newHash, token_version: nextVersion })

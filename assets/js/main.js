@@ -2244,6 +2244,25 @@
       });
     });
 
+    const setBtnLoading = (btn, loading, label) => {
+      if (!btn) return;
+      if (loading) {
+        if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+        btn.disabled = true;
+        btn.classList.add("is-loading");
+        btn.setAttribute("aria-busy", "true");
+        btn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>${label || "Please wait..."}</span>`;
+      } else {
+        btn.disabled = false;
+        btn.classList.remove("is-loading");
+        btn.removeAttribute("aria-busy");
+        if (btn.dataset.origHtml) {
+          btn.innerHTML = btn.dataset.origHtml;
+          delete btn.dataset.origHtml;
+        }
+      }
+    };
+
     const loginForm = $("[data-login-form]");
     if (loginForm) {
       loginForm.addEventListener("submit", async e => {
@@ -2251,73 +2270,96 @@
         setAuthError("");
         const ok = $$(".field", loginForm).map(validateField).every(Boolean);
         if (!ok) return;
+        const submitBtn = $('button[type="submit"]', loginForm);
         const contact = loginForm.contact.value.trim();
         const contactLow = contact.toLowerCase();
         const password = loginForm.password ? loginForm.password.value : "";
 
+        setBtnLoading(submitBtn, true, "Logging in...");
+        let navigating = false;
         try {
-          const res = await fetch("/api/auth/login", {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: contactLow, password })
-          });
-          const ct = res.headers.get("content-type") || "";
-          if (ct.includes("application/json")) {
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              setAuthError(data.error || "Invalid email or password.");
+          try {
+            const res = await fetch("/api/auth/login", {
+              method: "POST",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email: contactLow, password })
+            });
+            const ct = res.headers.get("content-type") || "";
+            if (ct.includes("application/json")) {
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok) {
+                setAuthError(data.error || "Invalid email or password.");
+                return;
+              }
+              if (data.requiresOtp) {
+                navigating = true;
+                setBtnLoading(submitBtn, true, "Redirecting to OTP...");
+                window.location.href = `admin.html?otp=1&email=${encodeURIComponent(data.maskedEmail || "")}`;
+                return;
+              }
+              if (data.user && data.user.role === "admin") {
+                navigating = true;
+                setBtnLoading(submitBtn, true, "Opening Admin Panel...");
+                window.location.href = "admin.html";
+                return;
+              }
+              Account.save({ ...data.user, city: data.user.city || "", pin: data.user.pin || "", tier: "Member" });
+              loginForm.reset();
+              if (body.dataset.page !== "checkout") {
+                navigating = body.dataset.page !== "profile";
+                if (navigating) setBtnLoading(submitBtn, true, "Opening your account...");
+                openProfileModal("info");
+              } else {
+                closeAuthModal();
+              }
+              toast(`Welcome back, ${data.user.name.split(" ")[0]}`);
               return;
             }
-            if (data.requiresOtp) {
-              window.location.href = `admin.html?otp=1&email=${encodeURIComponent(data.maskedEmail || "")}`;
-              return;
-            }
-            if (data.user && data.user.role === "admin") {
+          } catch (_) {}
+
+          // Static / Local storefront fallback
+          if (contactLow === "pchinnakannunadarfirm@gmail.com") {
+            const hex = await sha256Text("pcnf-admin-v1:" + password);
+            if (hex === "28e5d3021ad1609dc1d483607a2d204d801d21a67269b3ad8df16e9904a6f81c") {
+              try { sessionStorage.setItem("pcn-admin-session", "1"); } catch (_) {}
+              navigating = true;
+              setBtnLoading(submitBtn, true, "Opening Admin Panel...");
               window.location.href = "admin.html";
               return;
             }
-            Account.save({ ...data.user, city: data.user.city || "", pin: data.user.pin || "", tier: "Member" });
-            loginForm.reset();
+            setAuthError("Incorrect password. Please try again.");
+            return;
+          }
+          const existing = Account.getUsers().find(u => (u.email || "").toLowerCase() === contactLow || (u.phone || "").replace(/\s+/g, "") === contact.replace(/\s+/g, ""));
+          if (!existing) {
+            setAuthError("Account not found. Please sign up first.");
+            return;
+          }
+          if (!existing.passwordHash) {
+            Account.saveUsers(Account.getUsers().filter(u => u !== existing));
+            setAuthError("This older local account has no password saved. Please sign up again.");
+            return;
+          }
+          const enteredHash = await sha256Text("pcnf-user-v1:" + (existing.email || existing.phone || "").toLowerCase() + ":" + password);
+          if (enteredHash !== existing.passwordHash) {
+            setAuthError("Incorrect password. Please try again.");
+            return;
+          }
+          const { passwordHash: _omit, ...safeUser } = existing;
+          Account.save(safeUser);
+          loginForm.reset();
+          if (body.dataset.page !== "checkout") {
+            navigating = body.dataset.page !== "profile";
+            if (navigating) setBtnLoading(submitBtn, true, "Opening your account...");
+            openProfileModal("info");
+          } else {
             closeAuthModal();
-            if (body.dataset.page !== "checkout") openProfileModal("info");
-            toast(`Welcome back, ${data.user.name.split(" ")[0]}`);
-            return;
           }
-        } catch (_) {}
-
-        // Static / Local storefront fallback
-        if (contactLow === "pchinnakannunadarfirm@gmail.com") {
-          const hex = await sha256Text("pcnf-admin-v1:" + password);
-          if (hex === "28e5d3021ad1609dc1d483607a2d204d801d21a67269b3ad8df16e9904a6f81c") {
-            try { sessionStorage.setItem("pcn-admin-session", "1"); } catch (_) {}
-            window.location.href = "admin.html";
-            return;
-          }
-          setAuthError("Incorrect password. Please try again.");
-          return;
+          toast(`Welcome back, ${safeUser.name.split(" ")[0]}`);
+        } finally {
+          if (!navigating) setBtnLoading(submitBtn, false);
         }
-        const existing = Account.getUsers().find(u => (u.email || "").toLowerCase() === contactLow || (u.phone || "").replace(/\s+/g, "") === contact.replace(/\s+/g, ""));
-        if (!existing) {
-          setAuthError("Account not found. Please sign up first.");
-          return;
-        }
-        if (!existing.passwordHash) {
-          Account.saveUsers(Account.getUsers().filter(u => u !== existing));
-          setAuthError("This older local account has no password saved. Please sign up again.");
-          return;
-        }
-        const enteredHash = await sha256Text("pcnf-user-v1:" + (existing.email || existing.phone || "").toLowerCase() + ":" + password);
-        if (enteredHash !== existing.passwordHash) {
-          setAuthError("Incorrect password. Please try again.");
-          return;
-        }
-        const { passwordHash: _omit, ...safeUser } = existing;
-        Account.save(safeUser);
-        loginForm.reset();
-        closeAuthModal();
-        if (body.dataset.page !== "checkout") openProfileModal("info");
-        toast(`Welcome back, ${safeUser.name.split(" ")[0]}`);
       });
     }
 
@@ -2328,6 +2370,7 @@
         setAuthError("");
         const ok = $$(".field", signupForm).map(validateField).every(Boolean);
         if (!ok) return;
+        const submitBtn = $('button[type="submit"]', signupForm);
         const payload = {
           name: signupForm.name.value.trim(),
           phone: signupForm.phone.value.trim(),
@@ -2335,56 +2378,72 @@
           password: signupForm.password ? signupForm.password.value : ""
         };
 
+        setBtnLoading(submitBtn, true, "Creating account...");
+        let navigating = false;
         try {
-          const res = await fetch("/api/auth/signup", {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload)
-          });
-          const ct = res.headers.get("content-type") || "";
-          if (ct.includes("application/json")) {
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              setAuthError(data.error || "Unable to create account.");
+          try {
+            const res = await fetch("/api/auth/signup", {
+              method: "POST",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload)
+            });
+            const ct = res.headers.get("content-type") || "";
+            if (ct.includes("application/json")) {
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok) {
+                setAuthError(data.error || "Unable to create account.");
+                return;
+              }
+              Account.save({ ...data.user, city: data.user.city || "", pin: data.user.pin || "", tier: "Member" });
+              signupForm.reset();
+              updatePwMeter();
+              if (body.dataset.page !== "checkout") {
+                navigating = body.dataset.page !== "profile";
+                if (navigating) setBtnLoading(submitBtn, true, "Opening your account...");
+                openProfileModal("info");
+              } else {
+                closeAuthModal();
+              }
+              toast(`Account created. Welcome, ${data.user.name.split(" ")[0]}`);
               return;
             }
-            Account.save({ ...data.user, city: data.user.city || "", pin: data.user.pin || "", tier: "Member" });
-            signupForm.reset();
-            updatePwMeter();
-            closeAuthModal();
-            if (body.dataset.page !== "checkout") openProfileModal("info");
-            toast(`Account created. Welcome, ${data.user.name.split(" ")[0]}`);
+          } catch (_) {}
+
+          // Static / Local storefront fallback
+          const users = Account.getUsers();
+          const dup = users.find(x => (x.email || "").toLowerCase() === payload.email);
+          if (dup) {
+            setAuthError("An account with this email already exists. Please log in instead.");
             return;
           }
-        } catch (_) {}
-
-        // Static / Local storefront fallback
-        const users = Account.getUsers();
-        const dup = users.find(x => (x.email || "").toLowerCase() === payload.email);
-        if (dup) {
-          setAuthError("An account with this email already exists. Please log in instead.");
-          return;
+          const passwordHash = await sha256Text("pcnf-user-v1:" + payload.email + ":" + payload.password);
+          const user = {
+            name: payload.name,
+            phone: payload.phone,
+            email: payload.email,
+            address: "",
+            city: "",
+            pin: "",
+            tier: "Member",
+            created_at: new Date().toISOString()
+          };
+          users.push({ ...user, passwordHash });
+          Account.saveUsers(users);
+          Account.save(user);
+          signupForm.reset();
+          updatePwMeter();
+          if (body.dataset.page !== "checkout") {
+            navigating = body.dataset.page !== "profile";
+            if (navigating) setBtnLoading(submitBtn, true, "Opening your account...");
+            openProfileModal("info");
+          } else {
+            closeAuthModal();
+          }
+          toast(`Account created. Welcome, ${user.name.split(" ")[0]}`);
+        } finally {
+          if (!navigating) setBtnLoading(submitBtn, false);
         }
-        const passwordHash = await sha256Text("pcnf-user-v1:" + payload.email + ":" + payload.password);
-        const user = {
-          name: payload.name,
-          phone: payload.phone,
-          email: payload.email,
-          address: "",
-          city: "",
-          pin: "",
-          tier: "Member",
-          created_at: new Date().toISOString()
-        };
-        users.push({ ...user, passwordHash });
-        Account.saveUsers(users);
-        Account.save(user);
-        signupForm.reset();
-        updatePwMeter();
-        closeAuthModal();
-        if (body.dataset.page !== "checkout") openProfileModal("info");
-        toast(`Account created. Welcome, ${user.name.split(" ")[0]}`);
       });
     }
 
@@ -2524,10 +2583,12 @@
         const ok = $$(".field", forgotForm).map(validateField).every(Boolean);
         if (!ok) return;
         const btn = $("[data-fg-submit]", forgotForm);
-        const orig = btn ? btn.innerHTML : "";
-        if (btn) { btn.disabled = true; btn.textContent = "Sending code..."; }
-        await requestResetCode(forgotForm.email.value.trim().toLowerCase());
-        if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+        setBtnLoading(btn, true, "Sending code...");
+        try {
+          await requestResetCode(forgotForm.email.value.trim().toLowerCase());
+        } finally {
+          setBtnLoading(btn, false);
+        }
       });
     }
 
@@ -2552,8 +2613,7 @@
           return;
         }
         const btn = $("[data-rs-submit]", resetForm);
-        const orig = btn ? btn.innerHTML : "";
-        if (btn) { btn.disabled = true; btn.textContent = "Verifying..."; }
+        setBtnLoading(btn, true, "Verifying & resetting...");
         try {
           const res = await fetch("/api/auth/reset-password", {
             method: "POST",
@@ -2568,7 +2628,6 @@
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
             setAuthError(data.error || "Unable to reset password.");
-            if (btn) { btn.disabled = false; btn.innerHTML = orig; }
             return;
           }
           resetForm.reset();
@@ -2583,7 +2642,7 @@
         } catch (_) {
           setAuthError("Unable to reach the server. Please check your connection and try again.");
         } finally {
-          if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+          setBtnLoading(btn, false);
         }
       });
     }
