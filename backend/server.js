@@ -54,7 +54,8 @@ app.use((req, res, next) => {
   } catch (_) {
     return res.status(400).send("Bad Request");
   }
-  if (decodedPath.includes("..") || SENSITIVE_PATH_RE.test(decodedPath)) {
+  const isAllowedWellKnown = decodedPath === "/.well-known/ai-business.json";
+  if (decodedPath.includes("..") || (!isAllowedWellKnown && SENSITIVE_PATH_RE.test(decodedPath))) {
     console.warn(`[SECURITY] Blocked sensitive path request: ${req.method} ${req.path} from ${req.ip}`);
     return res.status(404).send("Not Found");
   }

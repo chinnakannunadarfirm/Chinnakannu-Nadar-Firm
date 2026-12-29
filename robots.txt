@@ -4,6 +4,8 @@ Allow: /
 Allow: /assets/
 Disallow: /api/
 Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
 
 User-agent: Googlebot-Image
 Allow: /
@@ -13,55 +15,132 @@ Allow: /
 Allow: /assets/
 Disallow: /api/
 Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
 
-# AI Search & Generative Engine Crawlers (AEO / GEO)
+# AI Search, Answer Engine & Generative Engine Crawlers (AEO / GEO / AIO / LLMO)
 User-agent: GPTBot
 Allow: /
 Disallow: /api/
 Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
 
 User-agent: OAI-SearchBot
 Allow: /
 Disallow: /api/
 Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
 
 User-agent: ChatGPT-User
 Allow: /
 Disallow: /api/
 Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
 
 User-agent: PerplexityBot
 Allow: /
 Disallow: /api/
 Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
+
+User-agent: Perplexity-User
+Allow: /
+Disallow: /api/
+Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
 
 User-agent: ClaudeBot
 Allow: /
 Disallow: /api/
 Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
 
 User-agent: Claude-SearchBot
 Allow: /
 Disallow: /api/
 Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
+
+User-agent: Claude-User
+Allow: /
+Disallow: /api/
+Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
 
 User-agent: Google-Extended
 Allow: /
 Disallow: /api/
 Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
+
+User-agent: GoogleOther
+Allow: /
+Disallow: /api/
+Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
+
+User-agent: Applebot
+Allow: /
+Disallow: /api/
+Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
 
 User-agent: Applebot-Extended
 Allow: /
 Disallow: /api/
 Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
+
+User-agent: Amazonbot
+Allow: /
+Disallow: /api/
+Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
+
+User-agent: Meta-ExternalAgent
+Allow: /
+Disallow: /api/
+Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
+
+User-agent: DuckAssistBot
+Allow: /
+Disallow: /api/
+Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
+
+User-agent: YouBot
+Allow: /
+Disallow: /api/
+Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
 
 User-agent: *
 Allow: /
 Allow: /assets/
 Disallow: /api/
 Disallow: /admin.html
+Disallow: /checkout.html
+Disallow: /profile.html
 
-# Sitemap & AI Knowledge Index
+# Sitemap & AI Knowledge Indexes
 Sitemap: https://chinnakannunadarfirm.in/sitemap.xml
-# LLMs: https://chinnakannunadarfirm.in/llms.txt
-# LLMs Full: https://chinnakannunadarfirm.in/llms-full.txt
+# LLMs Summary: https://chinnakannunadarfirm.in/llms.txt
+# LLMs Full Catalog: https://chinnakannunadarfirm.in/llms-full.txt
+# Structured AI JSON Catalog: https://chinnakannunadarfirm.in/ai-catalog.json

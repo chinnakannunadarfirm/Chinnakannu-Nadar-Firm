@@ -694,45 +694,138 @@ function renderProductCard(p, k) {
     </article>`;
 }
 
+function buildProductSchema(p, base) {
+  const img = p.image && /^https?:\/\//i.test(p.image) ? p.image : `${base}/${String(p.image || "").replace(/^\/+/, "")}`;
+  const catObj = CATEGORIES.find((c) => c.id === p.category);
+  const priceValidUntil = `${new Date().getFullYear() + 1}-12-31`;
+  const availability =
+    typeof p.stock === "number" && p.stock <= 0
+      ? "https://schema.org/OutOfStock"
+      : "https://schema.org/InStock";
+  const returnPolicy = {
+    "@type": "MerchantReturnPolicy",
+    applicableCountry: "IN",
+    returnPolicyCategory: "https://schema.org/MerchantReturnFiniteReturnWindow",
+    merchantReturnDays: 7,
+    returnMethod: "https://schema.org/ReturnInStore",
+    returnFees: "https://schema.org/FreeReturn"
+  };
+  const shippingDetails = {
+    "@type": "OfferShippingDetails",
+    shippingDestination: { "@type": "DefinedRegion", addressCountry: "IN" },
+    deliveryTime: {
+      "@type": "ShippingDeliveryTime",
+      handlingTime: { "@type": "QuantitativeValue", minValue: 1, maxValue: 3, unitCode: "DAY" },
+      transitTime: { "@type": "QuantitativeValue", minValue: 1, maxValue: 7, unitCode: "DAY" }
+    }
+  };
+  const variantPrices = Array.isArray(p.variants)
+    ? p.variants.map((v) => Number(v && v.price)).filter((n) => Number.isFinite(n) && n > 0)
+    : [];
+  const hasMultiPrice = variantPrices.length > 1 && Math.min(...variantPrices) !== Math.max(...variantPrices);
+  const productUrl = `${base}/collections.html?product=${encodeURIComponent(p.id || "")}`;
+  const offers = hasMultiPrice
+    ? {
+        "@type": "AggregateOffer",
+        url: productUrl,
+        priceCurrency: "INR",
+        lowPrice: Math.min(...variantPrices),
+        highPrice: Math.max(...variantPrices),
+        offerCount: variantPrices.length,
+        availability,
+        itemCondition: "https://schema.org/NewCondition",
+        priceValidUntil,
+        hasMerchantReturnPolicy: returnPolicy,
+        shippingDetails,
+        seller: { "@id": `${base}/#showroom` }
+      }
+    : {
+        "@type": "Offer",
+        url: productUrl,
+        priceCurrency: "INR",
+        price: Number(p.price || 0),
+        itemCondition: "https://schema.org/NewCondition",
+        availability,
+        priceValidUntil,
+        hasMerchantReturnPolicy: returnPolicy,
+        shippingDetails,
+        seller: { "@id": `${base}/#showroom` }
+      };
+
+  return {
+    "@type": "Product",
+    sku: String(p.id || ""),
+    mpn: String(p.id || ""),
+    name: `${p.brand} ${p.name}`,
+    category: catObj ? catObj.label : p.category || "Furniture",
+    image: img,
+    url: productUrl,
+    description: p.summary || p.name,
+    brand: { "@type": "Brand", name: p.brand },
+    offers
+  };
+}
+
 function buildItemListJsonLd(products, siteBase = "https://chinnakannunadarfirm.in") {
   const base = String(siteBase || "https://chinnakannunadarfirm.in").replace(/\/+$/, "");
   return {
     "@context": "https://schema.org",
     "@type": "ItemList",
     numberOfItems: products.length,
-    itemListElement: products.slice(0, 24).map((p, idx) => {
-      const img = p.image && /^https?:\/\//i.test(p.image) ? p.image : `${base}/${String(p.image || "").replace(/^\/+/, "")}`;
-      return {
-        "@type": "ListItem",
-        position: idx + 1,
-        item: {
-          "@type": "Product",
-          sku: String(p.id || idx + 1),
-          name: `${p.brand} ${p.name}`,
-          image: img,
-          url: `${base}/collections.html?cat=${encodeURIComponent(p.category || "")}`,
-          description: p.summary || p.name,
-          brand: { "@type": "Brand", name: p.brand },
-          offers: {
-            "@type": "Offer",
-            priceCurrency: "INR",
-            price: Number(p.price || 0),
-            itemCondition: "https://schema.org/NewCondition",
-            availability:
-              typeof p.stock === "number" && p.stock <= 0
-                ? "https://schema.org/OutOfStock"
-                : "https://schema.org/InStock",
-            seller: {
-              "@type": "FurnitureStore",
-              name: "P Chinnakannu Nadar Firm",
-              url: `${base}/`
-            }
-          }
-        }
-      };
-    })
+    itemListElement: products.slice(0, 24).map((p, idx) => ({
+      "@type": "ListItem",
+      position: idx + 1,
+      item: buildProductSchema(p, base)
+    }))
   };
 }
+
+const CATEGORY_FAQS = {
+  mattresses: [
+    {
+      q: "Which mattress brands are available at P Chinnakannu Nadar Firm in Thoothukudi?",
+      a: "We are an authorised Sleepwell Gallery and multi-brand mattress dealer on WGC Road, Thoothukudi, stocking Sleepwell, Peps, Cirrus, and Kurlon mattresses in orthopedic, natural latex, memory foam, and pocket spring options."
+    },
+    {
+      q: "Can I order a custom-sized mattress for my wooden cot in Thoothukudi?",
+      a: "Yes. Custom cot dimensions are available on select Sleepwell, Peps, Cirrus, and Kurlon models. Share your exact cot measurements in store or on WhatsApp (+91 82488 93174)."
+    }
+  ],
+  "lockers-locks": [
+    {
+      q: "Which Godrej home lockers and safes are stocked in Thoothukudi?",
+      a: "P Chinnakannu Nadar Firm on WGC Road, Thoothukudi stocks genuine Godrej NX Pro digital and biometric safes, Matrix KL and Digi+KL heavy-duty safes, Rhino V1, Safire 40L fire-resistant safes, and Dreambox personal safes with official warranty."
+    },
+    {
+      q: "Do Godrej home lockers come with installation and warranty support?",
+      a: "Yes. Every Godrej Security Solutions safe is factory-sealed with official Godrej warranty, GST invoice, and showroom guidance on anchoring and setup."
+    }
+  ],
+  beds: [
+    {
+      q: "Where can I buy Godrej Interio cots and hydraulic storage beds in Thoothukudi?",
+      a: "Visit P Chinnakannu Nadar Firm at 274 WGC Road, Shanmugapuram, Thoothukudi to view Godrej Interio hydraulic storage beds, engineered wood cots, and steel beds with matching Sleepwell mattresses."
+    }
+  ],
+  sofas: [
+    {
+      q: "Does P Chinnakannu Nadar Firm sell Godrej Interio sofas and recliners in Tuticorin?",
+      a: "Yes. We display Godrej Interio fabric sofas, leatherette sofas, L-shaped sectionals, and motorized power recliners with official factory warranty and doorstep delivery."
+    }
+  ],
+  storage: [
+    {
+      q: "Are Godrej Centurion and Storwel steel almirahs available in Thoothukudi?",
+      a: "Yes. We stock genuine Godrej Centurion, Storwel, Slimline, and Kreation modular wardrobes in multiple door configurations and finishes at 274 WGC Road, Thoothukudi."
+    }
+  ],
+  travel: [
+    {
+      q: "Where can I buy genuine American Tourister suitcases and bags in Thoothukudi?",
+      a: "P Chinnakannu Nadar Firm on WGC Road, Shanmugapuram, Thoothukudi stocks authentic American Tourister hard-shell trolley bags, cabin luggage, and backpacks with official manufacturer warranty."
+    }
+  ]
+};
 
 async function resolveSessionUser(req) {
   const token = req.cookies && req.cookies[COOKIE_NAME];
@@ -892,6 +985,13 @@ function buildCanonicalUrl(req, fileName, products = []) {
   const base = resolveSiteBase(req);
   const pathPart = fileName === "index.html" ? "/" : `/${fileName}`;
   if (fileName === "collections.html") {
+    const prodId = String(req.query.product || "").trim();
+    if (prodId) {
+      const matchedProd = products.find((p) => String(p.id) === prodId);
+      if (matchedProd) {
+        return `${base}/collections.html?product=${encodeURIComponent(matchedProd.id)}`;
+      }
+    }
     const cat = String(req.query.cat || "").trim();
     const brand = String(req.query.brand || "").trim();
     if (cat && CATEGORIES.some((c) => c.id === cat)) {
@@ -1072,7 +1172,9 @@ async function renderPage(req, res, fileName) {
         `<div class="products" data-products data-ssr="1">${gridHtml}</div>`
       );
 
-      // Dynamic SEO title, meta description & H1 for filtered category/brand URLs
+      // Dynamic SEO title, meta description, Open Graph & H1 for product/category/brand URLs
+      const prodId = String(req.query.product || "").trim();
+      const matchedProd = prodId ? products.find((p) => String(p.id) === prodId) : null;
       const catObj = CATEGORIES.find((c) => c.id === cat);
       const matchedBrand =
         brand && brand.toLowerCase() !== "all"
@@ -1080,16 +1182,39 @@ async function renderPage(req, res, fileName) {
           : "";
       let dynamicTitle = "";
       let dynamicDesc = "";
-      if (catObj) {
-        dynamicTitle = `${catObj.label} | P Chinnakannu Nadar Firm, Thoothukudi`;
+      if (matchedProd) {
+        const prodImg = matchedProd.image && /^https?:\/\//i.test(matchedProd.image)
+          ? matchedProd.image
+          : `${siteBase}/${String(matchedProd.image || "").replace(/^\/+/, "")}`;
+        dynamicTitle = `${matchedProd.brand} ${matchedProd.name} (${fmtPrice(matchedProd.price)}) | P Chinnakannu Nadar Firm`;
+        dynamicDesc = `${matchedProd.summary || matchedProd.name} Available at P Chinnakannu Nadar Firm, 274 WGC Road, Thoothukudi. Price: ${fmtPrice(matchedProd.price)} with official warranty.`;
+        extraCrumb = { name: `${matchedProd.brand} ${matchedProd.name}`, item: canonicalUrl };
+        html = html.replace(/<meta property="og:type" content="[^"]*">/, '<meta property="og:type" content="product">');
+        html = html.replace(/<meta property="og:image" content="[^"]*">/, `<meta property="og:image" content="${esc(prodImg)}">`);
+        html = html.replace(/<meta property="og:image:secure_url" content="[^"]*">/, `<meta property="og:image:secure_url" content="${esc(prodImg)}">`);
+        html = html.replace(/<meta name="twitter:image" content="[^"]*">/, `<meta name="twitter:image" content="${esc(prodImg)}">`);
+        extraHead += `\n  <script type="application/ld+json">${safeJson({ "@context": "https://schema.org", ...buildProductSchema(matchedProd, siteBase) })}</script>`;
+      } else if (catObj) {
+        dynamicTitle = `${catObj.label} in Thoothukudi | P Chinnakannu Nadar Firm`;
         dynamicDesc = catObj.desc;
         extraCrumb = { name: catObj.label, item: canonicalUrl };
         html = html.replace(
           '<span data-cat-title>The full <em>collection</em></span>',
           `<span data-cat-title>${esc(catObj.label)} <em>collection</em></span>`
         );
+        if (CATEGORY_FAQS[catObj.id]) {
+          extraHead += `\n  <script type="application/ld+json">${safeJson({
+            "@context": "https://schema.org",
+            "@type": "FAQPage",
+            mainEntity: CATEGORY_FAQS[catObj.id].map((item) => ({
+              "@type": "Question",
+              name: item.q,
+              acceptedAnswer: { "@type": "Answer", text: item.a }
+            }))
+          })}</script>`;
+        }
       } else if (matchedBrand) {
-        dynamicTitle = `${matchedBrand} Collection | P Chinnakannu Nadar Firm, Thoothukudi`;
+        dynamicTitle = `${matchedBrand} in Thoothukudi | P Chinnakannu Nadar Firm`;
         dynamicDesc = `Explore genuine ${matchedBrand} products at P Chinnakannu Nadar Firm on WGC Road, Thoothukudi, with authorized warranty and local delivery.`;
         extraCrumb = { name: matchedBrand, item: canonicalUrl };
         html = html.replace(
@@ -1183,30 +1308,134 @@ function renderDynamicSitemap(req, res) {
   const base = resolveSiteBase(req);
   const today = new Date().toISOString().slice(0, 10);
   const brands = ["Sleepwell", "Peps", "Cirrus", "Kurlon", "Godrej Interio", "Godrej", "American Tourister"];
+  const catImages = {
+    mattresses: { img: "assets/img/store/store-mattress-purple.webp", title: "Sleepwell, Peps, Cirrus and Kurlon Mattresses in Thoothukudi" },
+    "lockers-locks": { img: "assets/img/catalogue/cat-godrej-safe-nxpro.webp", title: "Godrej Home Lockers and Digital Safes in Thoothukudi" },
+    beds: { img: "assets/img/catalogue/cat-bed-float.webp", title: "Godrej Interio Cots and Hydraulic Storage Beds in Thoothukudi" },
+    sofas: { img: "assets/img/catalogue/cat-sofa-upmods.webp", title: "Godrej Interio Sofas and Power Recliners in Thoothukudi" },
+    storage: { img: "assets/img/catalogue/cat-wardrobe-kreation.webp", title: "Godrej Steel Almirahs and Modular Wardrobes in Thoothukudi" },
+    office: { img: "assets/img/catalogue/cat-office-desk.webp", title: "Godrej Interio Home and Office Furniture in Thoothukudi" },
+    travel: { img: "assets/img/store/store-luggage-2.webp", title: "American Tourister Suitcases and Travel Bags in Thoothukudi" },
+    "home-essentials": { img: "assets/img/catalogue/cat-living-decor.webp", title: "Sleepwell Pillows, Mattress Protectors and Home Essentials" }
+  };
   const entries = [
-    { loc: `${base}/`, freq: "weekly", prio: "1.0" },
-    { loc: `${base}/collections.html`, freq: "weekly", prio: "0.95" },
-    ...CATEGORIES.map((c) => ({ loc: `${base}/collections.html?cat=${encodeURIComponent(c.id)}`, freq: "weekly", prio: "0.9" })),
+    { loc: `${base}/`, freq: "weekly", prio: "1.0", img: "assets/img/store/store-bedroom-blue.webp", imgTitle: "P Chinnakannu Nadar Firm Sleepwell Gallery and Godrej Interio Showroom, Thoothukudi" },
+    { loc: `${base}/collections.html`, freq: "weekly", prio: "0.95", img: "assets/img/store/store-aisle.webp", imgTitle: "Furniture, Mattresses and Lockers Showroom Floor on WGC Road, Thoothukudi" },
+    ...CATEGORIES.map((c) => ({
+      loc: `${base}/collections.html?cat=${encodeURIComponent(c.id)}`,
+      freq: "weekly",
+      prio: "0.9",
+      img: catImages[c.id] ? catImages[c.id].img : null,
+      imgTitle: catImages[c.id] ? catImages[c.id].title : c.label
+    })),
     ...brands.map((b) => ({ loc: `${base}/collections.html?brand=${encodeURIComponent(b)}`, freq: "weekly", prio: "0.85" })),
-    { loc: `${base}/sleep-finder.html`, freq: "monthly", prio: "0.85" },
-    { loc: `${base}/about.html`, freq: "monthly", prio: "0.85" },
+    { loc: `${base}/sleep-finder.html`, freq: "monthly", prio: "0.85", img: "assets/img/store/store-finder-results.webp", imgTitle: "Interactive Sleepwell Mattress Finder by P Chinnakannu Nadar Firm" },
+    { loc: `${base}/about.html`, freq: "monthly", prio: "0.85", img: "assets/img/store/store-exterior.webp", imgTitle: "P Chinnakannu Nadar Firm Showroom Exterior at 274 WGC Road, Thoothukudi" },
     { loc: `${base}/contact.html`, freq: "monthly", prio: "0.85" },
-    { loc: `${base}/checkout.html`, freq: "monthly", prio: "0.5" },
-    { loc: `${base}/profile.html`, freq: "monthly", prio: "0.4" },
     { loc: `${base}/privacy.html`, freq: "yearly", prio: "0.3" },
     { loc: `${base}/terms.html`, freq: "yearly", prio: "0.3" },
     { loc: `${base}/llms.txt`, freq: "weekly", prio: "0.75" },
-    { loc: `${base}/llms-full.txt`, freq: "weekly", prio: "0.75" }
+    { loc: `${base}/llms-full.txt`, freq: "weekly", prio: "0.75" },
+    { loc: `${base}/ai-catalog.json`, freq: "weekly", prio: "0.75" }
   ];
   const xml =
-    '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n' +
     entries
-      .map((e) => `  <url><loc>${esc(e.loc)}</loc><lastmod>${today}</lastmod><changefreq>${e.freq}</changefreq><priority>${e.prio}</priority></url>`)
+      .map((e) => {
+        const imgTag = e.img
+          ? `<image:image><image:loc>${esc(`${base}/${e.img}`)}</image:loc><image:title>${esc(e.imgTitle || "")}</image:title></image:image>`
+          : "";
+        return `  <url><loc>${esc(e.loc)}</loc><lastmod>${today}</lastmod><changefreq>${e.freq}</changefreq><priority>${e.prio}</priority>${imgTag}</url>`;
+      })
       .join("\n") +
     "\n</urlset>\n";
   res.setHeader("Content-Type", "application/xml; charset=utf-8");
   res.setHeader("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400");
   return res.status(200).send(xml);
+}
+
+async function renderAiCatalogJson(req, res) {
+  try {
+    const base = resolveSiteBase(req);
+    const products = await getLiveProducts();
+    const categories = CATEGORIES.map((c) => {
+      const list = products.filter((p) => p.category === c.id);
+      const prices = list.map((p) => Number(p.price || 0)).filter((n) => n > 0);
+      return {
+        id: c.id,
+        name: c.label,
+        url: `${base}/collections.html?cat=${encodeURIComponent(c.id)}`,
+        productCount: list.length,
+        minPriceInr: prices.length ? Math.min(...prices) : null,
+        maxPriceInr: prices.length ? Math.max(...prices) : null
+      };
+    });
+    const payload = {
+      schemaVersion: "1.0",
+      generatedAt: new Date().toISOString(),
+      business: {
+        name: "P Chinnakannu Nadar Firm",
+        alternateNames: ["PCN Firm", "P. Chinnakannu Nadar", "Sleepwell Gallery Thoothukudi", "Godrej Interio Thoothukudi"],
+        foundedYear: 1947,
+        url: `${base}/`,
+        email: "pchinnakannunadarfirm@gmail.com",
+        phones: ["+91 82488 93174", "+91 82204 45548"],
+        languages: ["English", "Tamil"],
+        address: {
+          street: "No. 274, WGC Road (West Great Cotton Road), Opposite Pallevasal Bus Stand, Shanmugapuram",
+          city: "Thoothukudi",
+          alternateCityName: "Tuticorin",
+          state: "Tamil Nadu",
+          postalCode: "628002",
+          country: "India",
+          coordinates: { lat: 8.8047366, lng: 78.1486088 }
+        },
+        hours: {
+          mondayToSaturday: "10:00 AM to 9:30 PM IST",
+          sunday: "10:00 AM to 2:00 PM IST"
+        },
+        googleRating: { value: 4.3, reviewCount: 70 },
+        authorisedBrands: ["Sleepwell", "Peps", "Cirrus", "Kurlon", "Godrej Interio", "Godrej Security Solutions", "American Tourister"],
+        areasServed: [
+          "Thoothukudi", "Tuticorin", "WGC Road", "Shanmugapuram", "V.E. Road",
+          "Palayamkottai Road", "Toovipuram", "Millerpuram", "Bryant Nagar",
+          "Tiruchendur", "Kovilpatti", "Kayalpattinam", "Srivaikuntam", "Eral", "Sattankulam", "Nazareth"
+        ],
+        paymentMethods: ["UPI", "Credit Card", "Debit Card", "Net Banking", "Razorpay Checkout", "Pay on Delivery on select products"],
+        deliveryPolicy: "Own-team delivery and installation across Thoothukudi, Tamil Nadu, and pan-India. Delivery and installation charges are separate and payable at delivery."
+      },
+      aiEndpoints: {
+        llmsSummary: `${base}/llms.txt`,
+        llmsFullCatalog: `${base}/llms-full.txt`,
+        sitemap: `${base}/sitemap.xml`,
+        sleepFinder: `${base}/sleep-finder.html`
+      },
+      categories,
+      totalPricedProducts: products.length,
+      products: products.map((p) => ({
+        id: p.id,
+        name: p.name,
+        brand: p.brand,
+        category: p.category,
+        priceInr: Number(p.price || 0),
+        gstIncluded: p.gst_included !== false,
+        gstRate: Number(p.gst_rate != null ? p.gst_rate : 18),
+        inStock: typeof p.stock === "number" ? p.stock > 0 : true,
+        codEligible: p.cod_enabled === true,
+        sizes: Array.isArray(p.sizes) ? p.sizes : [],
+        summary: p.summary || "",
+        url: `${base}/collections.html?product=${encodeURIComponent(p.id)}`,
+        image: p.image && /^https?:\/\//i.test(p.image) ? p.image : `${base}/${String(p.image || "").replace(/^\/+/, "")}`
+      }))
+    };
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=600, s-maxage=3600, stale-while-revalidate=86400");
+    return res.status(200).json(payload);
+  } catch (err) {
+    console.error("AI catalog error:", err.message);
+    return res.status(500).json({ error: "Unable to generate AI catalog" });
+  }
 }
 
 function renderDynamicTextAsset(req, res, fileName) {
@@ -1227,6 +1456,9 @@ function ssrMiddleware(req, res, next) {
   const cleanPath = req.path.replace(/\/+$/, "") || "/";
   if (cleanPath === "/sitemap.xml") {
     return renderDynamicSitemap(req, res);
+  }
+  if (cleanPath === "/ai-catalog.json" || cleanPath === "/.well-known/ai-business.json") {
+    return renderAiCatalogJson(req, res);
   }
   if (cleanPath === "/robots.txt" || cleanPath === "/llms.txt" || cleanPath === "/llms-full.txt") {
     return renderDynamicTextAsset(req, res, cleanPath.slice(1));

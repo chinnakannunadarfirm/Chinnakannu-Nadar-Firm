@@ -45,6 +45,8 @@
     { "source": "/robots.txt", "destination": "/api/index.js" },
     { "source": "/llms.txt", "destination": "/api/index.js" },
     { "source": "/llms-full.txt", "destination": "/api/index.js" },
+    { "source": "/ai-catalog.json", "destination": "/api/index.js" },
+    { "source": "/.well-known/ai-business.json", "destination": "/api/index.js" },
     { "source": "/backend/(.*)", "destination": "/api/index.js" },
     { "source": "/db/(.*)", "destination": "/api/index.js" },
     { "source": "/package.json", "destination": "/api/index.js" }
@@ -71,6 +73,18 @@
       "source": "/assets/img/(.*)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=2592000, stale-while-revalidate=86400" }
+      ]
+    },
+    {
+      "source": "/(admin\\.html|api/.*)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    },
+    {
+      "source": "/(checkout\\.html|profile\\.html)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, follow" }
       ]
     }
   ]
